@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -35,6 +37,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qorvhex.qobearvpn.data.LogEntry
@@ -68,43 +71,52 @@ fun LogsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back, tint = palette.textPrimary)
                 }
                 Spacer(Modifier.width(4.dp))
                 Text(
                     text = strings.viewLogs,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     style = TextStyle(
                         fontFamily = if (strings.fa) VazirmatnFamily else DotMatrixFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         color = palette.textPrimary,
                     ),
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.width(8.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable(onClick = onClear),
-                    color = palette.surfaceCard,
-                    shape = RoundedCornerShape(999.dp),
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = logs.isNotEmpty(), onClick = onClear),
+                    color = if (logs.isNotEmpty()) palette.surfaceCard else palette.disabledSurface,
+                    shape = CircleShape,
                     border = BorderStroke(1.dp, palette.borderHairline),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteSweep,
-                        contentDescription = strings.clearLogs,
-                        tint = palette.textSecondary,
-                        modifier = Modifier
-                            .padding(9.dp)
-                            .size(18.dp),
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = strings.clearLogs,
+                            tint = if (logs.isNotEmpty()) palette.textSecondary else palette.disabledText,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
                 }
 
                 Surface(
                     modifier = Modifier
+                        .height(40.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .clickable(enabled = logs.isNotEmpty()) {
                             val text = logs.joinToString("\n") { "[${it.timestamp}] ${it.tag}: ${it.message}" }
@@ -115,14 +127,24 @@ fun LogsScreen(
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, palette.borderHairline),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = "Copy",
-                        tint = if (logs.isNotEmpty()) palette.textPrimary else palette.disabledText,
-                        modifier = Modifier
-                            .padding(9.dp)
-                            .size(18.dp),
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "Copy",
+                            tint = if (logs.isNotEmpty()) palette.nothingRed else palette.disabledText,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (strings.fa) "کپی" else "Copy",
+                            color = if (logs.isNotEmpty()) palette.textPrimary else palette.disabledText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
             }
         }

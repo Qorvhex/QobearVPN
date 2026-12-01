@@ -1,6 +1,5 @@
 package com.qorvhex.qobearvpn.core
 
-import android.net.Network
 import com.qorvhex.qobearvpn.data.ConnectionLogStore
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -24,11 +23,11 @@ import kotlin.concurrent.thread
 
 /**
  * Local mixed SOCKS5 (RFC 1928) + HTTP/HTTPS CONNECT proxy bound to 127.0.0.1:<port>.
- * Strictly fails closed when no VPN Network is available and enforces AdBlockFilter + SSRF guards.
+ * Routes all upstream TCP/UDP/DNS traffic strictly through TunPacketStack without turning on Android VPN.
  */
 class LocalProxyServer(
     val port: Int,
-    private val vpnNetworkProvider: () -> Network?,
+    private val stackProvider: () -> TunPacketStack?,
     private val adBlockEnabledProvider: () -> Boolean,
 ) {
     private val server = ServerSocket().apply {
@@ -41,6 +40,7 @@ class LocalProxyServer(
     @Volatile
     private var closed = false
     private val openSockets = mutableSetOf<Socket>()
+    private val openVirtualSockets = mutableSetOf<TunPacketStack.TcpVirtualSocket>()
     private val openUdpSockets = mutableSetOf<DatagramSocket>()
     private val permits = Semaphore(MAX_CONCURRENT_CONNS)
 
@@ -85,6 +85,22 @@ class LocalProxyServer(
     private fun release(socket: Socket?) {
         if (socket == null) return
         synchronized(openSockets) { openSockets.remove(socket) }
+        runCatching { socket.close() }
+    }
+
+    private fun registerVirtual(socket: TunPacketStack.TcpVirtualSocket): Boolean = synchronized(openVirtualSockets) {
+        if (closed) {
+            runCatching { socket.forceClose() }
+            false
+        } else {
+            openVirtualSockets += socket
+            true
+        }
+    }
+
+    private fun releaseVirtual(socket: TunPacketStack.TcpVirtualSocket?) {
+        if (socket == null) return
+        synchronized(openVirtualSockets) { openVirtualSockets.remove(socket) }
         runCatching { socket.close() }
     }
 
@@ -150,7 +166,9 @@ class LocalProxyServer(
             0x04 -> {
                 val addr = ByteArray(16)
                 din.readFully(addr)
-                InetAddress.getByAddress(addr).hostAddress ?: return
+                out.write(socks5Reply(0x08))
+                out.flush()
+                return
             }
             else -> {
                 out.write(socks5Reply(0x08))
@@ -178,7 +196,7 @@ class LocalProxyServer(
         }
 
         val upstream = try {
-            connectUpstream(host, dstPort)
+            connectVirtualUpstream(host, dstPort)
         } catch (e: SecurityException) {
             ConnectionLogStore.append(TAG, "SOCKS5 blocked target $host:$dstPort: ${e.message}", isError = true)
             out.write(socks5Reply(0x02))
@@ -190,51 +208,48 @@ class LocalProxyServer(
             out.flush()
             return
         }
-        if (!register(upstream)) return
+        if (!registerVirtual(upstream)) return
 
         try {
             client.soTimeout = 0
-            upstream.soTimeout = 0
             out.write(socks5Reply(0x00))
             out.flush()
-            relayStreams(rawIn, out, upstream.getInputStream(), upstream.getOutputStream(), client, upstream)
+            relayVirtualStreams(rawIn, out, upstream.inputStream, upstream.outputStream, client, upstream)
         } finally {
-            release(upstream)
+            releaseVirtual(upstream)
         }
     }
 
     private fun handleSocks5UdpAssociate(controlSocket: Socket, out: OutputStream) {
-        val vpnNet = vpnNetworkProvider() ?: run {
+        val stack = stackProvider() ?: run {
             out.write(socks5Reply(0x05))
             out.flush()
             return
         }
         val localUdp = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
-        val remoteUdp = DatagramSocket()
-        try {
-            vpnNet.bindSocket(remoteUdp)
-        } catch (e: Exception) {
-            ConnectionLogStore.append(TAG, "UDP associate bindSocket failed: ${e.message}", isError = true)
-            runCatching { localUdp.close() }
-            runCatching { remoteUdp.close() }
-            out.write(socks5Reply(0x05))
-            out.flush()
-            return
-        }
-
         synchronized(openUdpSockets) {
             if (closed) {
                 runCatching { localUdp.close() }
-                runCatching { remoteUdp.close() }
                 return
             }
             openUdpSockets += localUdp
-            openUdpSockets += remoteUdp
         }
 
         val clientEndpoint = AtomicReference<InetSocketAddress?>(null)
         val allowedPeers = hashSetOf<Pair<String, Int>>()
-        var reversePump: Thread? = null
+        val virtualUdp = stack.openUdpChannel { srcIp, srcPort, payload ->
+            val ep = clientEndpoint.get() ?: return@openUdpChannel
+            val peerHost = srcIp.hostAddress ?: return@openUdpChannel
+            val allowed = synchronized(allowedPeers) { (peerHost to srcPort) in allowedPeers }
+            if (!allowed) return@openUdpChannel
+            val wrapped = wrapSocks5UdpPacket(srcIp, srcPort, payload, payload.size)
+            runCatching { localUdp.send(DatagramPacket(wrapped, wrapped.size, ep)) }
+                .onFailure { err ->
+                    if (!closed && !localUdp.isClosed) {
+                        ConnectionLogStore.append(TAG, "SOCKS5 UDP reply send failed: ${err.message}")
+                    }
+                }
+        }
         var forwardPump: Thread? = null
 
         try {
@@ -248,27 +263,6 @@ class LocalProxyServer(
                 )
             )
             out.flush()
-
-            reversePump = thread(name = "qobear-socks-udp-down", isDaemon = true) {
-                val buf = ByteArray(65535)
-                while (!closed && !controlSocket.isClosed && !localUdp.isClosed) {
-                    try {
-                        val pkt = DatagramPacket(buf, buf.size)
-                        remoteUdp.receive(pkt)
-                        val ep = clientEndpoint.get() ?: continue
-                        val peerHost = pkt.address?.hostAddress ?: continue
-                        val isAllowed = synchronized(allowedPeers) { (peerHost to pkt.port) in allowedPeers }
-                        if (!isAllowed) continue
-                        val wrapped = wrapSocks5UdpPacket(pkt.address, pkt.port, pkt.data, pkt.length)
-                        localUdp.send(DatagramPacket(wrapped, wrapped.size, ep))
-                    } catch (e: Exception) {
-                        if (!closed && !localUdp.isClosed && !remoteUdp.isClosed) {
-                            ConnectionLogStore.append(TAG, "UDP associate down error: ${e.message}")
-                        }
-                        break
-                    }
-                }
-            }
 
             forwardPump = thread(name = "qobear-socks-udp-up", isDaemon = true) {
                 val buf = ByteArray(65535)
@@ -285,13 +279,13 @@ class LocalProxyServer(
                         val (dstHost, dstPort, payload) = parsed
                         if (dstPort !in 1..65535) continue
                         if (adBlockEnabledProvider() && AdBlockFilter.isBlocked(dstHost)) continue
-                        val activeNet = vpnNetworkProvider() ?: break
-                        val resolved = resolveSafeAddress(dstHost, activeNet) ?: continue
+                        val activeStack = stackProvider() ?: break
+                        val resolved = resolveSafeIpv4(dstHost, activeStack) ?: continue
                         val resolvedIp = resolved.hostAddress ?: continue
                         synchronized(allowedPeers) { allowedPeers += (resolvedIp to dstPort) }
-                        remoteUdp.send(DatagramPacket(payload, payload.size, resolved, dstPort))
+                        virtualUdp.send(resolved, dstPort, payload)
                     } catch (e: Exception) {
-                        if (!closed && !localUdp.isClosed && !remoteUdp.isClosed) {
+                        if (!closed && !localUdp.isClosed) {
                             ConnectionLogStore.append(TAG, "UDP associate up error: ${e.message}")
                         }
                         break
@@ -304,13 +298,9 @@ class LocalProxyServer(
                 if (closed) break
             }
         } finally {
-            synchronized(openUdpSockets) {
-                openUdpSockets.remove(localUdp)
-                openUdpSockets.remove(remoteUdp)
-            }
+            virtualUdp.close()
+            synchronized(openUdpSockets) { openUdpSockets.remove(localUdp) }
             runCatching { localUdp.close() }
-            runCatching { remoteUdp.close() }
-            runCatching { reversePump?.join(1_000) }
             runCatching { forwardPump?.join(1_000) }
         }
     }
@@ -355,7 +345,7 @@ class LocalProxyServer(
                 return
             }
             val upstream = try {
-                connectUpstream(authority.first, authority.second)
+                connectVirtualUpstream(authority.first, authority.second)
             } catch (e: SecurityException) {
                 ConnectionLogStore.append(TAG, "HTTP CONNECT blocked ${authority.first}:${authority.second}", isError = true)
                 out.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n".toByteArray())
@@ -367,15 +357,14 @@ class LocalProxyServer(
                 out.flush()
                 return
             }
-            if (!register(upstream)) return
+            if (!registerVirtual(upstream)) return
             try {
                 client.soTimeout = 0
-                upstream.soTimeout = 0
                 out.write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
                 out.flush()
-                relayStreams(rawIn, out, upstream.getInputStream(), upstream.getOutputStream(), client, upstream)
+                relayVirtualStreams(rawIn, out, upstream.inputStream, upstream.outputStream, client, upstream)
             } finally {
-                release(upstream)
+                releaseVirtual(upstream)
             }
         } else {
             val parsed = parseHttpProxyTarget(target, hostHeader) ?: run {
@@ -388,6 +377,15 @@ class LocalProxyServer(
                 out.flush()
                 return
             }
+            val isChunked = headers.any {
+                it.startsWith("Transfer-Encoding:", ignoreCase = true) &&
+                    it.contains("chunked", ignoreCase = true)
+            }
+            if (isChunked) {
+                out.write("HTTP/1.1 501 Not Implemented\r\nConnection: close\r\n\r\n".toByteArray())
+                out.flush()
+                return
+            }
             val contentLength = headers
                 .firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
                 ?.substringAfter(':')
@@ -397,7 +395,7 @@ class LocalProxyServer(
                 ?: 0L
 
             val upstream = try {
-                connectUpstream(parsed.host, parsed.port)
+                connectVirtualUpstream(parsed.host, parsed.port)
             } catch (e: SecurityException) {
                 ConnectionLogStore.append(TAG, "HTTP blocked ${parsed.host}:${parsed.port}", isError = true)
                 out.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n".toByteArray())
@@ -409,11 +407,10 @@ class LocalProxyServer(
                 out.flush()
                 return
             }
-            if (!register(upstream)) return
+            if (!registerVirtual(upstream)) return
             try {
                 client.soTimeout = 0
-                upstream.soTimeout = 0
-                val upOut = upstream.getOutputStream()
+                val upOut = upstream.outputStream
                 val rebuilt = buildString {
                     append(method).append(' ').append(parsed.pathAndQuery).append(' ').append(version).append("\r\n")
                     for (h in headers) {
@@ -433,11 +430,10 @@ class LocalProxyServer(
                     pumpBounded(rawIn, upOut, contentLength)
                 }
                 upOut.flush()
-                runCatching { upstream.shutdownOutput() }
-                // Prevent pipelined HTTP requests on the same socket from bypassing AdBlockFilter
-                pump(upstream.getInputStream(), out)
+                upstream.shutdownOutput()
+                pump(upstream.inputStream, out)
             } finally {
-                release(upstream)
+                releaseVirtual(upstream)
             }
         }
     }
@@ -461,40 +457,31 @@ class LocalProxyServer(
         return null
     }
 
-    private fun connectUpstream(host: String, dstPort: Int): Socket {
+    private fun connectVirtualUpstream(host: String, dstPort: Int): TunPacketStack.TcpVirtualSocket {
         if (dstPort !in 1..65535) throw IOException("Invalid port $dstPort")
-        val vpnNet = vpnNetworkProvider() ?: throw IOException("VPN tunnel not established")
-        val address = resolveSafeAddress(host, vpnNet)
+        val stack = stackProvider() ?: throw IOException("Proxy tunnel not established")
+        val address = resolveSafeIpv4(host, stack)
             ?: throw IOException("DNS resolution failed for $host")
-        val socket = vpnNet.socketFactory.createSocket()
-        socket.tcpNoDelay = true
-        socket.connect(InetSocketAddress(address, dstPort), UPSTREAM_CONNECT_MS)
-        return socket
+        return stack.openTcp(address, dstPort, UPSTREAM_CONNECT_MS)
     }
 
-    private fun resolveSafeAddress(host: String, vpnNet: Network): InetAddress? {
+    private fun resolveSafeIpv4(host: String, stack: TunPacketStack): Inet4Address? {
         val clean = host.trim().trim('[', ']')
         if (clean.isEmpty()) return null
-        val addrs = try {
-            vpnNet.getAllByName(clean)
-        } catch (e: Exception) {
-            ConnectionLogStore.append(TAG, "VPN DNS failed for $clean: ${e.message}")
-            return null
-        }
-        val valid = addrs.filter { !isBlockedTargetAddress(it) }
-        if (valid.isEmpty() && addrs.isNotEmpty()) {
+        val resolved = stack.resolveIpv4(clean) ?: return null
+        if (isBlockedTargetAddress(resolved)) {
             throw SecurityException("Blocked local/reserved destination: $clean")
         }
-        return valid.firstOrNull { it is Inet4Address } ?: valid.firstOrNull()
+        return resolved
     }
 
-    private fun relayStreams(
+    private fun relayVirtualStreams(
         clientIn: InputStream,
         clientOut: OutputStream,
         upIn: InputStream,
         upOut: OutputStream,
         clientSock: Socket,
-        upSock: Socket,
+        upSock: TunPacketStack.TcpVirtualSocket,
     ) {
         val downThread = thread(name = "qobear-proxy-down", isDaemon = true) {
             try {
@@ -593,6 +580,10 @@ class LocalProxyServer(
             openSockets.forEach { runCatching { it.close() } }
             openSockets.clear()
         }
+        synchronized(openVirtualSockets) {
+            openVirtualSockets.forEach { runCatching { it.forceClose() } }
+            openVirtualSockets.clear()
+        }
         synchronized(openUdpSockets) {
             openUdpSockets.forEach { runCatching { it.close() } }
             openUdpSockets.clear()
@@ -664,7 +655,7 @@ class LocalProxyServer(
                     if (hdr.substringAfter(']').isEmpty()) it.first to 80 else it
                 }
                 hdr.count { it == ':' } == 1 -> parseConnectAuthority(hdr)
-                hdr.count { it == ':' } > 1 -> hdr to 80 // unbracketed IPv6 literal
+                hdr.count { it == ':' } > 1 -> hdr to 80
                 else -> hdr to 80
             } ?: return null
             val path = if (trimmed.startsWith('/')) trimmed else "/$trimmed"

@@ -12,10 +12,13 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.IpPrefix
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.service.quicksettings.TileService
+import android.system.Os
+import android.system.OsConstants
 import androidx.annotation.Keep
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -29,6 +32,7 @@ import com.qorvhex.qobearvpn.core.OpenVpnLatency
 import com.qorvhex.qobearvpn.core.OpenVpnNative
 import com.qorvhex.qobearvpn.core.ProfileRuntime
 import com.qorvhex.qobearvpn.core.SplitBypassRelay
+import com.qorvhex.qobearvpn.core.TunPacketStack
 import com.qorvhex.qobearvpn.data.ConnectionLogStore
 import com.qorvhex.qobearvpn.data.QobearRepository
 import com.qorvhex.qobearvpn.data.SettingsStore
@@ -103,9 +107,15 @@ class QobearVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
-        OpenVpnRuntime.socketProtector = { protect(it) }
-        OpenVpnRuntime.datagramProtector = { protect(it) }
-        OpenVpnRuntime.fdProtector = { protect(it) }
+        OpenVpnRuntime.socketProtector = { sock ->
+            if (settingsStore.settings.value.connectionMode == ConnectionMode.PROXY) true else protect(sock)
+        }
+        OpenVpnRuntime.datagramProtector = { sock ->
+            if (settingsStore.settings.value.connectionMode == ConnectionMode.PROXY) true else protect(sock)
+        }
+        OpenVpnRuntime.fdProtector = { fd ->
+            if (settingsStore.settings.value.connectionMode == ConnectionMode.PROXY) true else protect(fd)
+        }
         ensureNotificationChannel()
         registerPhysicalNetworkWatcher()
 
@@ -404,6 +414,12 @@ class QobearVpnService : VpnService() {
         val cm = connectivityManager ?: return
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                val caps = cm.getNetworkCapabilities(network) ?: return
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                ) {
+                    return
+                }
                 val id = network.networkHandle
                 val prev = lastPhysicalNetworkId
                 lastPhysicalNetworkId = id
@@ -416,13 +432,15 @@ class QobearVpnService : VpnService() {
                     val conn = OpenVpnRuntime.connection.value
                     if (conn.phase == ConnectionPhase.CONNECTED && conn.profileId != null && conn.accountId != null) {
                         ConnectionLogStore.append(TAG, "Default network changed; reconnecting tunnel")
-                        commands.trySend(Command(conn.profileId, conn.accountId, startId = latestStartId))
+                        commands.trySend(Command(conn.profileId, conn.accountId, startId = 0))
                     }
                 }
             }
         }
         networkCallback = cb
-        runCatching { cm.registerDefaultNetworkCallback(cb) }
+        runCatching { cm.registerDefaultNetworkCallback(cb) }.onFailure { err ->
+            ConnectionLogStore.append(TAG, "Failed registering network watcher: ${err.message}", isError = true)
+        }
     }
 
     private fun unregisterPhysicalNetworkWatcher() {
@@ -467,6 +485,13 @@ class QobearVpnService : VpnService() {
         @Volatile
         private var localProxy: LocalProxyServer? = null
 
+        @Volatile
+        private var packetStack: TunPacketStack? = null
+
+        private var proxyLocalIp: String? = null
+        private var proxyMtu: Int = 1500
+        private val proxyDnsServers = mutableListOf<String>()
+
         private var lastTrafficTickMs = 0L
         private var lastRxBytes = 0L
         private var lastTxBytes = 0L
@@ -504,6 +529,7 @@ class QobearVpnService : VpnService() {
             nativeHandle.get().takeIf { it != 0L }?.let { runCatching { OpenVpnNative.stop(it) } }
             relay?.let { r -> relay = null; runCatching { r.close() } }
             localProxy?.let { p -> localProxy = null; runCatching { p.close() } }
+            packetStack?.let { s -> packetStack = null; runCatching { s.close() } }
             synchronized(this) {
                 runCatching { retainedTun?.close() }
                 retainedTun = null
@@ -612,7 +638,9 @@ class QobearVpnService : VpnService() {
                     val splitRelay = SplitBypassRelay(
                         endpoints = endpoints,
                         profile = relayProfile,
-                        protectSocket = { socket -> protect(socket) },
+                        protectSocket = { socket ->
+                            if (connectionMode == ConnectionMode.PROXY) true else protect(socket)
+                        },
                     )
                     relay = splitRelay
                     splitRelay.start()
@@ -637,7 +665,7 @@ class QobearVpnService : VpnService() {
                     try {
                         val proxy = LocalProxyServer(
                             port = proxyPort,
-                            vpnNetworkProvider = { activeVpnNetwork() },
+                            stackProvider = { packetStack },
                             adBlockEnabledProvider = { settingsStore.settings.value.adBlockEnabled },
                         )
                         localProxy = proxy
@@ -678,6 +706,7 @@ class QobearVpnService : VpnService() {
                 verifyJob?.cancel()
                 relay?.let { r -> relay = null; runCatching { r.close() } }
                 localProxy?.let { p -> localProxy = null; runCatching { p.close() } }
+                packetStack?.let { s -> packetStack = null; runCatching { s.close() } }
                 synchronized(this) {
                     runCatching { retainedTun?.close() }
                     retainedTun = null
@@ -711,6 +740,22 @@ class QobearVpnService : VpnService() {
         @Keep
         fun configureTun(operation: String, value: Int): Boolean = synchronized(this) {
             if (stopped.get() || activeSession !== this) return@synchronized false
+            if (connectionMode == ConnectionMode.PROXY) {
+                return@synchronized when (operation) {
+                    "new" -> {
+                        proxyLocalIp = null
+                        proxyMtu = 1500
+                        proxyDnsServers.clear()
+                        true
+                    }
+                    "mtu" -> {
+                        proxyMtu = value.coerceIn(576, 9000)
+                        true
+                    }
+                    "protect" -> true
+                    else -> false
+                }
+            }
             return@synchronized runCatching {
                 when (operation) {
                     "new" -> {
@@ -735,12 +780,17 @@ class QobearVpnService : VpnService() {
         @Keep
         fun addAddress(address: String, prefix: Int): Boolean = synchronized(this) {
             if (stopped.get()) return@synchronized false
+            if (connectionMode == ConnectionMode.PROXY) {
+                if (':' !in address) proxyLocalIp = address
+                return@synchronized true
+            }
             runCatching { builder!!.addAddress(address, prefix); true }.getOrDefault(false)
         }
 
         @Keep
         fun addRoute(address: String, prefix: Int): Boolean = synchronized(this) {
             if (stopped.get()) return@synchronized false
+            if (connectionMode == ConnectionMode.PROXY) return@synchronized true
             runCatching {
                 // Defer all default / def1 redirect-gateway routes so GeoBypassRouter remains authoritative.
                 val isV4Default = (address == "0.0.0.0" && prefix in listOf(0, 1)) ||
@@ -763,6 +813,10 @@ class QobearVpnService : VpnService() {
         @Keep
         fun addDns(address: String, ignored: Int): Boolean = synchronized(this) {
             if (stopped.get()) return@synchronized false
+            if (connectionMode == ConnectionMode.PROXY) {
+                if (':' !in address) proxyDnsServers += address
+                return@synchronized true
+            }
             runCatching {
                 builder!!.addDnsServer(address)
                 dnsAddedCount++
@@ -773,12 +827,42 @@ class QobearVpnService : VpnService() {
         @Keep
         fun addSearchDomain(domain: String, ignored: Int): Boolean = synchronized(this) {
             if (stopped.get()) return@synchronized false
+            if (connectionMode == ConnectionMode.PROXY) return@synchronized true
             runCatching { builder!!.addSearchDomain(domain); true }.getOrDefault(false)
         }
 
         @Keep
         fun establishTun(): Int = synchronized(this) {
             if (stopped.get() || activeSession !== this) return@synchronized -1
+            if (connectionMode == ConnectionMode.PROXY) {
+                return@synchronized try {
+                    val pair = Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0)
+                    val stackPfd = ParcelFileDescriptor.dup(pair[0])
+                    val ovpnPfd = ParcelFileDescriptor.dup(pair[1])
+                    runCatching { Os.close(pair[0]) }
+                    runCatching { Os.close(pair[1]) }
+
+                    val effectiveDns = settingsStore.settings.value.effectiveDnsServers()
+                        .ifEmpty { proxyDnsServers.toList() }
+                        .ifEmpty { listOf("1.1.1.1", "1.0.0.1") }
+                    val stack = TunPacketStack(
+                        tunFd = stackPfd,
+                        localIpStr = proxyLocalIp ?: "10.8.0.2",
+                        mtu = proxyMtu,
+                        dnsServers = effectiveDns,
+                    )
+                    packetStack?.let { old -> runCatching { old.close() } }
+                    packetStack = stack
+                    stack.start()
+                    ConnectionLogStore.append(TAG, "Proxy-only user-space stack active (no VPN TUN); proxy 127.0.0.1:$proxyPort")
+                    ovpnPfd.detachFd()
+                } catch (e: Exception) {
+                    ConnectionLogStore.append(TAG, "Proxy-only socketpair failed: ${e.message}", isError = true)
+                    terminalError = "PROXY_BIND_FAILED"
+                    -1
+                }
+            }
+
             val b = builder ?: return@synchronized -1
 
             // Prevent Android falling back to local/ISP DNS when server pushes no DNS
@@ -787,63 +871,46 @@ class QobearVpnService : VpnService() {
             }
 
             val settings = settingsStore.settings.value
-            if (connectionMode == ConnectionMode.PROXY) {
+            val countryCidrs = GeoBypassRouter.loadCountryCidrs(this@QobearVpnService, bypassRegion)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 b.addRoute("0.0.0.0", 0)
                 b.addRoute("::", 0)
-                val scoped = runCatching {
-                    b.addAllowedApplication(packageName)
-                    true
-                }.getOrElse { err ->
-                    ConnectionLogStore.append(TAG, "Proxy mode addAllowedApplication failed: ${err.message}", isError = true)
-                    false
+                val exclusions = GeoBypassRouter.buildApi33Exclusions(
+                    countryCidrs = countryCidrs,
+                    lanBypass = settings.lanBypass,
+                )
+                exclusions.forEach { cidr ->
+                    runCatching {
+                        b.excludeRoute(IpPrefix(cidr.toInetAddress(), cidr.prefixLen))
+                    }.onFailure { err ->
+                        ConnectionLogStore.append(TAG, "excludeRoute ${cidr.format()} failed: ${err.message}", isError = true)
+                    }
                 }
-                if (!scoped) {
-                    terminalError = "PROXY_BIND_FAILED"
-                    return@synchronized -1
-                }
-                ConnectionLogStore.append(TAG, "Proxy mode TUN scoped exclusively to local proxy on 127.0.0.1:$proxyPort")
-            } else {
-                val countryCidrs = GeoBypassRouter.loadCountryCidrs(this@QobearVpnService, bypassRegion)
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    b.addRoute("0.0.0.0", 0)
-                    b.addRoute("::", 0)
-                    val exclusions = GeoBypassRouter.buildApi33Exclusions(
-                        countryCidrs = countryCidrs,
-                        lanBypass = settings.lanBypass,
-                    )
-                    exclusions.forEach { cidr ->
+                if (settings.lanBypass) {
+                    GeoBypassRouter.LAN_IPV6_CIDRS.forEach { (addr, prefix) ->
                         runCatching {
-                            b.excludeRoute(IpPrefix(cidr.toInetAddress(), cidr.prefixLen))
+                            b.excludeRoute(IpPrefix(InetAddress.getByName(addr), prefix))
                         }.onFailure { err ->
-                            ConnectionLogStore.append(TAG, "excludeRoute ${cidr.format()} failed: ${err.message}", isError = true)
+                            ConnectionLogStore.append(TAG, "excludeRoute6 $addr/$prefix failed: ${err.message}", isError = true)
                         }
                     }
-                    if (settings.lanBypass) {
-                        GeoBypassRouter.LAN_IPV6_CIDRS.forEach { (addr, prefix) ->
-                            runCatching {
-                                b.excludeRoute(IpPrefix(InetAddress.getByName(addr), prefix))
-                            }.onFailure { err ->
-                                ConnectionLogStore.append(TAG, "excludeRoute6 $addr/$prefix failed: ${err.message}", isError = true)
-                            }
-                        }
-                    }
-                    ConnectionLogStore.append(TAG, "GeoBypass(${bypassRegion.id}): excluded ${exclusions.size} routes (API 33+)")
-                } else {
-                    val routes = GeoBypassRouter.buildLegacyComplementRoutes(
-                        countryCidrs = countryCidrs,
-                        lanBypass = settings.lanBypass,
-                    )
-                    routes.forEach { r ->
-                        runCatching { b.addRoute(r.toInetAddress(), r.prefixLen) }
-                            .onFailure { err -> ConnectionLogStore.append(TAG, "addRoute ${r.format()} failed: ${err.message}", isError = true) }
-                    }
-                    b.addRoute("::", 0)
-                    ConnectionLogStore.append(TAG, "GeoBypass(${bypassRegion.id}): installed ${routes.size} complement routes")
                 }
-
-                applySplitTunneling(b)
+                ConnectionLogStore.append(TAG, "GeoBypass(${bypassRegion.id}): excluded ${exclusions.size} routes (API 33+)")
+            } else {
+                val routes = GeoBypassRouter.buildLegacyComplementRoutes(
+                    countryCidrs = countryCidrs,
+                    lanBypass = settings.lanBypass,
+                )
+                routes.forEach { r ->
+                    runCatching { b.addRoute(r.toInetAddress(), r.prefixLen) }
+                        .onFailure { err -> ConnectionLogStore.append(TAG, "addRoute ${r.format()} failed: ${err.message}", isError = true) }
+                }
+                b.addRoute("::", 0)
+                ConnectionLogStore.append(TAG, "GeoBypass(${bypassRegion.id}): installed ${routes.size} complement routes")
             }
+
+            applySplitTunneling(b)
 
             if (stopped.get() || activeSession !== this) return@synchronized -1
             val tun = b.establish() ?: return@synchronized -1
@@ -954,6 +1021,8 @@ class QobearVpnService : VpnService() {
                                 lastError = null,
                             )
                         }
+                    }.onFailure { err ->
+                        ConnectionLogStore.append(TAG, "Failed persisting accepted account state: ${err.message}", isError = true)
                     }
                 }
                 OpenVpnRuntime.mutable.update { old ->
@@ -973,7 +1042,7 @@ class QobearVpnService : VpnService() {
 
         private suspend fun verifyThroughTunnel(generation: Int) {
             val split = splitStore.config.value
-            if (split.mode == SplitTunnelMode.INCLUDE && packageName !in split.packages) {
+            if (connectionMode == ConnectionMode.VPN && split.mode == SplitTunnelMode.INCLUDE && packageName !in split.packages) {
                 if (stopped.get() || activeSession !== this || verifyGeneration.get() != generation) return
                 OpenVpnRuntime.mutable.update { old ->
                     old.copy(
@@ -990,7 +1059,13 @@ class QobearVpnService : VpnService() {
 
             repeat(3) { attempt ->
                 if (stopped.get() || activeSession !== this || verifyGeneration.get() != generation) return
-                val exit = runCatching { OpenVpnExitProbe.probe(this@QobearVpnService, 6_000) }.getOrNull()
+                val exit = runCatching {
+                    if (connectionMode == ConnectionMode.PROXY) {
+                        OpenVpnExitProbe.probeViaProxy(proxyPort, 6_000)
+                    } else {
+                        OpenVpnExitProbe.probe(this@QobearVpnService, 6_000)
+                    }
+                }.getOrNull()
                 if (exit != null) {
                     if (stopped.get() || activeSession !== this || verifyGeneration.get() != generation) return
                     OpenVpnRuntime.mutable.update { old ->
@@ -1116,14 +1191,6 @@ class QobearVpnService : VpnService() {
         return buildRawNotification("QobearVPN", text, ongoing = !isDisconnecting)
     }
 
-    @Suppress("DEPRECATION")
-    private fun activeVpnNetwork(): Network? {
-        val cm = connectivityManager ?: return null
-        return cm.allNetworks.firstOrNull { net ->
-            cm.getNetworkCapabilities(net)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
-        }
-    }
-
     private fun buildNotification(conn: OpenVpnConnection): Notification {
         val fa = settingsStore.settings.value.language == AppLanguage.FA
         val profile = conn.profileId?.let { id -> repo.data.value.profiles.firstOrNull { it.id == id } }
@@ -1156,7 +1223,6 @@ class QobearVpnService : VpnService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val disconnectPending = servicePendingIntent(101, ACTION_DISCONNECT)
-        val switchBestPending = servicePendingIntent(102, ACTION_SWITCH_BEST)
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_qobear_notification)
@@ -1166,7 +1232,6 @@ class QobearVpnService : VpnService() {
             .setOnlyAlertOnce(true)
             .setOngoing(ongoing)
             .addAction(0, if (fa) "قطع اتصال" else "Disconnect", disconnectPending)
-            .addAction(0, if (fa) "سریع‌ترین" else "Switch Best", switchBestPending)
             .build()
     }
 

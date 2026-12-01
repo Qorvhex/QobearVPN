@@ -140,7 +140,8 @@ class AppSettingsTest {
     @Test
     fun proxyPortAdBlockAndProviderIsolationWorkAsExpected() {
         val defaults = AppSettings()
-        assertTrue(defaults.onboardingCompleted)
+        assertFalse(defaults.onboardingCompleted)
+        assertTrue(defaults.autoFastestSelected)
         assertEquals(ConnectionMode.VPN, defaults.connectionMode)
         assertEquals(10808, defaults.proxyPort)
         assertFalse(defaults.adBlockEnabled)

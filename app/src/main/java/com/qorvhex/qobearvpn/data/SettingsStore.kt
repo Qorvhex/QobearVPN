@@ -14,7 +14,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 
 data class AppSettings(
-    val onboardingCompleted: Boolean = true,
+    val onboardingCompleted: Boolean = false,
     val bypassRegion: BypassRegion = BypassRegion.IRAN,
     val language: AppLanguage = AppLanguage.FA,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
@@ -30,7 +30,7 @@ data class AppSettings(
     val lastServerFilter: ServerFilter = ServerFilter.ALL,
     val sortByFastest: Boolean = true,
     val onlyReachable: Boolean = false,
-    val autoFastestSelected: Boolean = false,
+    val autoFastestSelected: Boolean = true,
 ) {
     fun effectiveDnsServers(): List<String> = when {
         adBlockEnabled -> DnsPreset.ADGUARD.servers
@@ -80,7 +80,7 @@ class SettingsStore private constructor(context: Context) {
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private fun read(): AppSettings = AppSettings(
-        onboardingCompleted = prefs.getBoolean(KEY_ONBOARDED, true),
+        onboardingCompleted = prefs.getBoolean(KEY_ONBOARDED, false),
         bypassRegion = BypassRegion.fromId(prefs.getString(KEY_BYPASS_REGION, BypassRegion.IRAN.id)),
         language = AppLanguage.fromId(prefs.getString(KEY_LANGUAGE, AppLanguage.FA.id)),
         themeMode = AppThemeMode.fromId(prefs.getString(KEY_THEME, AppThemeMode.DARK.id)),
@@ -97,7 +97,7 @@ class SettingsStore private constructor(context: Context) {
         lastServerFilter = ServerFilter.fromId(prefs.getString(KEY_LAST_SERVER_FILTER, ServerFilter.ALL.id)),
         sortByFastest = prefs.getBoolean(KEY_SORT_FASTEST, true),
         onlyReachable = prefs.getBoolean(KEY_ONLY_REACHABLE, false),
-        autoFastestSelected = prefs.getBoolean(KEY_AUTO_FASTEST_SELECTED, false),
+        autoFastestSelected = prefs.getBoolean(KEY_AUTO_FASTEST_SELECTED, true),
     )
 
     @Synchronized

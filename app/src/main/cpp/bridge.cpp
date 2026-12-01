@@ -141,7 +141,9 @@ public:
     bool verifyMode = false;
     bool isTcpProbe = false;
     std::atomic<bool> timerStarted{false};
+    std::atomic<bool> waitSeen{false};
     std::chrono::steady_clock::time_point connectStartedAt{};
+    std::chrono::steady_clock::time_point waitStartedAt{};
     std::atomic<long long> measuredRttMs{-1};
     std::atomic<bool> handshakeOk{false};
     std::atomic<bool> authVerified{false};
@@ -151,11 +153,21 @@ public:
 
     void markRttIfUnset() {
         if (!timerStarted.load()) return;
-        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - connectStartedAt
-        ).count();
+        const auto now = std::chrono::steady_clock::now();
+        long long rtt;
+        if (isTcpProbe && waitSeen.load()) {
+            const auto tcpElapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                waitStartedAt - connectStartedAt
+            ).count();
+            rtt = std::max<long long>(1LL, tcpElapsed);
+        } else {
+            const auto totalElapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                now - connectStartedAt
+            ).count();
+            rtt = std::max<long long>(1LL, totalElapsed / 4);
+        }
         long long expected = -1;
-        measuredRttMs.compare_exchange_strong(expected, std::max<long long>(1LL, elapsed));
+        measuredRttMs.compare_exchange_strong(expected, rtt);
     }
 
     bool call(const char* name, const std::string& value, int number = 0) {
@@ -288,11 +300,18 @@ public:
 
     void event(const api::Event& ev) override {
         if (probeMode || verifyMode) {
-            if (ev.name == "WAIT" || ev.name == "CONNECTING") {
+            if (ev.name == "CONNECTING") {
                 if (!timerStarted.exchange(true)) {
                     connectStartedAt = std::chrono::steady_clock::now();
                 }
-                if (ev.name == "WAIT" && isTcpProbe) {
+            } else if (ev.name == "WAIT") {
+                if (!timerStarted.exchange(true)) {
+                    connectStartedAt = std::chrono::steady_clock::now();
+                }
+                if (!waitSeen.exchange(true)) {
+                    waitStartedAt = std::chrono::steady_clock::now();
+                }
+                if (isTcpProbe) {
                     tcpConnected = true;
                 }
             } else if (ev.name == "GET_CONFIG" || ev.name == "ASSIGN_IP" || ev.name == "CONNECTED") {
@@ -431,6 +450,9 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(run)(
     client->probeMode = false;
     client->verifyMode = false;
     client->cancelled = false;
+    client->waitSeen = false;
+    client->timerStarted = false;
+    client->measuredRttMs = -1;
     client->env = env;
     client->callback = callback;
     client->cls = env->GetObjectClass(callback);
@@ -485,16 +507,30 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(probeHandshake)(
     client->probeMode = true;
     client->verifyMode = false;
     client->cancelled = false;
+    client->waitSeen = false;
+    client->timerStarted = false;
+    client->measuredRttMs = -1;
+    client->handshakeOk = false;
+    client->tcpConnected = false;
+    client->authVerified = false;
+    client->authRejected = false;
+    client->failureEvent.clear();
     client->env = callback ? env : nullptr;
     client->callback = callback;
     client->cls = callback ? env->GetObjectClass(callback) : nullptr;
+    if (callback && !client->cls) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        client->callback = nullptr;
+        client->env = nullptr;
+        return utf8_to_jstring(env, "CORE_UNAVAILABLE");
+    }
 
     std::string outcome;
     try {
         const std::string rawCfg = jstring_to_utf8(env, text);
         client->isTcpProbe = rawCfg.find("tcp") != std::string::npos;
         auto config = qobear::make_openvpn_config(rawCfg);
-        config.connTimeout = std::max(2, std::min(15, static_cast<int>(timeoutSec)));
+        config.connTimeout = std::max(2, std::min(6, static_cast<int>(timeoutSec)));
         config.retryOnAuthFailed = false;
         auto evaluation = client->eval_config(config);
         if (evaluation.error) {
@@ -547,10 +583,23 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(verifyCredentials)(
     client->probeMode = false;
     client->verifyMode = true;
     client->cancelled = false;
+    client->waitSeen = false;
+    client->timerStarted = false;
+    client->measuredRttMs = -1;
+    client->handshakeOk = false;
+    client->authVerified = false;
+    client->authRejected = false;
     client->isTcpProbe = false;
+    client->failureEvent.clear();
     client->env = callback ? env : nullptr;
     client->callback = callback;
     client->cls = callback ? env->GetObjectClass(callback) : nullptr;
+    if (callback && !client->cls) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        client->callback = nullptr;
+        client->env = nullptr;
+        return utf8_to_jstring(env, "NETWORK_ERROR:CORE_UNAVAILABLE");
+    }
 
     std::string outcome;
     try {

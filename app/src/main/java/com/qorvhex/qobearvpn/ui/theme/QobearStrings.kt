@@ -16,9 +16,9 @@ class QobearStrings(val fa: Boolean) {
     // Onboarding
     val onboardWelcomeTitle = if (fa) "به QobearVPN خوش آمدید" else "Welcome to QobearVPN"
     val onboardWelcomeSub = if (fa) {
-        "کلاینت اختصاصی OpenVPN با هسته بومی ضدسانسور برای سرورهای TunnelBear در سبک Nothing OS"
+        "کلاینت اختصاصی OpenVPN 3 با هسته ضدسانسور برای TunnelBear، Proton VPN و سرورهای شخصی"
     } else {
-        "Purpose-built OpenVPN 3 client for TunnelBear with adaptive DPI bypass and Nothing OS precision."
+        "Purpose-built OpenVPN 3 client for TunnelBear, Proton VPN, and custom profiles with DPI bypass."
     }
     val chooseBypassTitle = if (fa) "منطقه بایپس را انتخاب کنید" else "Choose Geo-Bypass Region"
     val chooseBypassSub = if (fa) {

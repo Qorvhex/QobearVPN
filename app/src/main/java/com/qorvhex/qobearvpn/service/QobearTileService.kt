@@ -12,6 +12,7 @@ import com.qorvhex.qobearvpn.MainActivity
 import com.qorvhex.qobearvpn.data.QobearRepository
 import com.qorvhex.qobearvpn.data.SettingsStore
 import com.qorvhex.qobearvpn.model.AppLanguage
+import com.qorvhex.qobearvpn.model.ConnectionMode
 import com.qorvhex.qobearvpn.model.ConnectionPhase
 import com.qorvhex.qobearvpn.model.CountryGeoMapper
 import com.qorvhex.qobearvpn.model.OpenVpnConnection
@@ -57,12 +58,12 @@ class QobearTileService : TileService() {
             return
         }
 
-        if (VpnService.prepare(this) != null) {
+        val settings = SettingsStore.get(this).settings.value
+        if (settings.connectionMode == ConnectionMode.VPN && VpnService.prepare(this) != null) {
             openApp()
             return
         }
 
-        val settings = SettingsStore.get(this).settings.value
         if (settings.autoFastestSelected) {
             if (!OpenVpnRuntime.switchToFastest(this)) openApp()
             return

@@ -34,6 +34,7 @@ import com.qorvhex.qobearvpn.model.ConnectionPhase
 import com.qorvhex.qobearvpn.model.CountryGeoMapper
 import com.qorvhex.qobearvpn.model.DnsPreset
 import com.qorvhex.qobearvpn.model.OpenVpnConnection
+import com.qorvhex.qobearvpn.model.ProbeResult
 import com.qorvhex.qobearvpn.model.Profile
 import com.qorvhex.qobearvpn.model.ServerFilter
 import com.qorvhex.qobearvpn.model.ServerPolicy
@@ -53,6 +54,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 
 data class InstalledAppItem(
@@ -131,6 +133,21 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
                 ConnectionLogStore.append("Vault", "Reset failed: ${e.message}", isError = true)
                 _bannerMessage.value = "SAVE_FAILED"
             }
+        }
+    }
+
+    fun completeOnboarding(
+        region: BypassRegion,
+        dpiBypassEnabled: Boolean,
+        language: AppLanguage,
+    ) {
+        settingsStore.update {
+            it.copy(
+                onboardingCompleted = true,
+                bypassRegion = region,
+                dpiBypassEnabled = dpiBypassEnabled,
+                language = language,
+            )
         }
     }
 
@@ -349,14 +366,19 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
         val currentSettings = settings.value
         val region = currentSettings.bypassRegion
         val dpi = currentSettings.dpiBypassEnabled
+        val tokenAtStart = activeProbeToken
         _probingIds.update { it + profile.id }
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val res = OpenVpnLatency.measure(getApplication(), profile, region, dpi)
+                val res = withTimeoutOrNull(8_500L) {
+                    OpenVpnLatency.measure(getApplication(), profile, region, dpi)
+                } ?: ProbeResult(null, System.currentTimeMillis(), "TIMEOUT", "NO_RESPONSE")
                 runCatching { repo.updateProfile(profile.id) { it.copy(probe = res) } }
                     .onFailure { ConnectionLogStore.append("Probe", "Save single probe failed: ${it.message}", isError = true) }
             } finally {
-                _probingIds.update { it - profile.id }
+                if (activeProbeToken == tokenAtStart) {
+                    _probingIds.update { it - profile.id }
+                }
             }
         }
     }
@@ -383,7 +405,9 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
                     profiles.map { profile ->
                         launch(Dispatchers.IO) {
                             semaphore.withPermit {
-                                val res = OpenVpnLatency.measure(getApplication(), profile, region, dpi)
+                                val res = withTimeoutOrNull(8_500L) {
+                                    OpenVpnLatency.measure(getApplication(), profile, region, dpi)
+                                } ?: ProbeResult(null, System.currentTimeMillis(), "TIMEOUT", "NO_RESPONSE")
                                 repo.updateProfileProbeInMemory(profile.id, res)
                                 if (activeProbeToken == token) {
                                     _probingIds.update { it - profile.id }
@@ -508,7 +532,9 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
                     priorityCandidates.map { profile ->
                         launch(Dispatchers.IO) {
                             semaphore.withPermit {
-                                val res = OpenVpnLatency.measure(getApplication(), profile, region, dpi)
+                                val res = withTimeoutOrNull(8_500L) {
+                                    OpenVpnLatency.measure(getApplication(), profile, region, dpi)
+                                } ?: ProbeResult(null, System.currentTimeMillis(), "TIMEOUT", "NO_RESPONSE")
                                 repo.updateProfileProbeInMemory(profile.id, res)
                                 if (activeProbeToken == token) {
                                     _probingIds.update { it - profile.id }

@@ -73,4 +73,61 @@ class CoreFeaturesTest {
         ConnectionLogStore.clear()
         assertTrue(ConnectionLogStore.logs.value.isEmpty())
     }
+
+    @Test
+    fun tunPacketStackChecksumsAndDnsParserWorkProperly() {
+        val hdr = byteArrayOf(
+            0x45, 0x00, 0x00, 0x28,
+            0x00, 0x01, 0x40, 0x00,
+            0x40, 0x06, 0x00, 0x00,
+            10, 8, 0, 2,
+            1, 1, 1, 1,
+        )
+        val csum = TunPacketStack.ipChecksum(hdr, 0, 20)
+        hdr[10] = (csum ushr 8).toByte()
+        hdr[11] = csum.toByte()
+        assertEquals(0, TunPacketStack.ipChecksum(hdr, 0, 20))
+
+        val query = TunPacketStack.buildDnsAQuery(0x1234, "example.com")
+        assertEquals(0x12, query[0].toInt() and 0xFF)
+        assertEquals(0x34, query[1].toInt() and 0xFF)
+
+        // Synthetic DNS response with 1 Answer pointing via 0xC00C to 93.184.216.34
+        val questionOnly = query.copyOfRange(12, query.size)
+        val resp = byteArrayOf(
+            0x12, 0x34, 0x81.toByte(), 0x80.toByte(),
+            0x00, 0x01, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x00,
+        ) + questionOnly + byteArrayOf(
+            0xC0.toByte(), 0x0C,
+            0x00, 0x01,
+            0x00, 0x01,
+            0x00, 0x00, 0x01, 0x2C,
+            0x00, 0x04,
+            93, 184.toByte(), 216.toByte(), 34,
+        )
+        val resolved = TunPacketStack.parseDnsAResponse(resp, 0x1234)
+        assertNotNull(resolved)
+        assertEquals("93.184.216.34", resolved?.hostAddress)
+    }
+
+    @Test
+    fun tcpRxAssemblerHandlesOutOfOrderWrapAroundAndBufferCap() {
+        val assembler = TunPacketStack.TcpRxAssembler(initialRcvNxt = 0xFFFFFFFCL, maxBuffer = 10)
+        // Arrive out-of-order across 32-bit wraparound: [0xFFFFFFFE..] then [0x00000001..] then gap filler [0xFFFFFFFC..]
+        assertEquals(0, assembler.push(0xFFFFFFFEL, byteArrayOf(3, 4, 5)))
+        assertEquals(0, assembler.push(0x00000001L, byteArrayOf(6, 7, 8)))
+        assertEquals(8, assembler.push(0xFFFFFFFCL, byteArrayOf(1, 2)))
+        assertEquals(0x00000004L, assembler.rcvNxt)
+
+        val out = ByteArray(8)
+        assertEquals(8, assembler.readInto(out, 0, out.size))
+        assertEquals(listOf<Byte>(1, 2, 3, 4, 5, 6, 7, 8), out.toList())
+
+        // Overflow past remaining capacity (10): must not ACK dropped bytes
+        assertEquals(6, assembler.push(0x00000004L, ByteArray(6) { 9 }))
+        val capped = assembler.push(0x0000000AL, byteArrayOf(10, 11, 12, 13, 14, 15))
+        assertEquals(4, capped)
+        assertEquals(0x0000000EL, assembler.rcvNxt)
+    }
 }
