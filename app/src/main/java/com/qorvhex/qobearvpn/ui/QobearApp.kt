@@ -72,6 +72,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.qorvhex.qobearvpn.core.ProfileRuntime
 import com.qorvhex.qobearvpn.data.ConnectionLogStore
 import com.qorvhex.qobearvpn.model.ConnectionMode
+import com.qorvhex.qobearvpn.model.ConnectionPhase
 import com.qorvhex.qobearvpn.model.Profile
 import com.qorvhex.qobearvpn.service.OpenVpnRuntime
 import com.qorvhex.qobearvpn.ui.components.CustomProfileAuthDialog
