@@ -345,6 +345,11 @@ class QobearStrings(val fa: Boolean) {
         }
         "CORE_UNAVAILABLE" -> if (fa) "کتابخانه بومی OpenVPN بارگذاری نشد." else "Native OpenVPN library unavailable."
         "VPN_DENIED" -> if (fa) "مجوز ساخت شبکه VPN توسط سیستم صادر نشد." else "Android VPN permission denied."
+        "ELEVATION_REQUIRED" -> if (fa) {
+            "برای ساخت تانل ویندوز (Wintun)، برنامه را با دسترسی Administrator اجرا کنید."
+        } else {
+            "Administrator privileges are required to open the Wintun adapter."
+        }
         else -> if (fa) "خطای اتصال ($code)" else "Connection error ($code)"
     }
 

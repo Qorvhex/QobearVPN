@@ -12,6 +12,9 @@ Thumbs.db
 third_party/openvpn3/*/
 third_party/openvpn3/*.zip
 third_party/openvpn3/*.tar.gz
+third_party/wintun/*/
+third_party/wintun/*.zip
+desktop/native-libs/windows/*.dll
 .cxx/
 **/src/main/cpp/.cxx/
 

@@ -1,0 +1,174 @@
+name: Build QobearVPN Windows
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Override versionName (e.g. 1.0.1)"
+        required: false
+        default: ""
+      create_release:
+        description: "Publish Windows installers/portable to GitHub Release"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build & Verify Windows (x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Cache OpenVPN 3 and Wintun native sources
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/openvpn3/*.zip
+            third_party/openvpn3/openvpn3-*
+            third_party/openvpn3/mbedtls-*
+            third_party/openvpn3/asio-*
+            third_party/openvpn3/lz4-*
+            third_party/openvpn3/fmt-*
+            third_party/wintun/*.zip
+            third_party/wintun/wintun
+          key: win-native-${{ hashFiles('third_party/openvpn3/source-lock.json', 'third_party/wintun/source-lock.json') }}
+
+      - name: Fetch and verify OpenVPN 3 and Wintun dependencies
+        run: |
+          python scripts/fetch_openvpn_deps.py
+          python scripts/fetch_wintun.py
+
+      - name: Build native Windows OpenVPN 3 DLL and run profile check
+        shell: pwsh
+        run: |
+          cmake -S desktop/src/main/cpp -B build/win-native -A x64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build build/win-native --config Release --parallel
+          $ovpnFiles = @(
+            Get-ChildItem app/src/main/assets/profiles/*.ovpn | Select-Object -ExpandProperty FullName
+            Get-ChildItem app/src/main/assets/proton_profiles/*.ovpn | Select-Object -ExpandProperty FullName
+          )
+          & build/win-native/Release/qobear_profile_check.exe @ovpnFiles
+
+      - name: Stage Windows native DLLs (qobearopenvpn.dll + wintun.dll)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path desktop/native-libs/windows | Out-Null
+          Copy-Item -Force build/win-native/Release/qobearopenvpn.dll desktop/native-libs/windows/qobearopenvpn.dll
+          Copy-Item -Force third_party/wintun/wintun/bin/amd64/wintun.dll desktop/native-libs/windows/wintun.dll
+          Get-ChildItem desktop/native-libs/windows/
+
+      - name: Install WiX Toolset v3 for MSI/EXE packaging
+        shell: pwsh
+        run: |
+          choco install wixtoolset --version=3.14.1 -y --no-progress
+          $wixBin = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
+          if (Test-Path $wixBin) {
+            $wixBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Compute build version metadata
+        id: meta
+        shell: pwsh
+        run: |
+          $inputVer = "${{ inputs.version_name }}".Trim()
+          if ($inputVer) {
+            $ver = $inputVer
+          } elseif ("${{ github.ref }}" -like "refs/tags/v*") {
+            $ver = "${{ github.ref_name }}".TrimStart('v')
+          } else {
+            $ver = "1.0.${{ github.run_number }}"
+          }
+          "version_name=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Run Desktop unit tests
+        env:
+          QOBEAR_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        run: .\gradlew.bat :desktop:test --no-daemon
+
+      - name: Build Windows Portable & Installer packages
+        env:
+          QOBEAR_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        run: .\gradlew.bat :desktop:createDistributable :desktop:packageMsi :desktop:packageExe --no-daemon
+
+      - name: Collect Windows Release outputs
+        shell: pwsh
+        env:
+          VER: ${{ steps.meta.outputs.version_name }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          $appDir = "desktop/build/compose/binaries/main/app/QobearVPN"
+          if (Test-Path $appDir) {
+            Copy-Item -Force desktop/native-libs/windows/wintun.dll (Join-Path $appDir "wintun.dll")
+            $zipPath = "dist/QobearVPN-v$env:VER-windows-x64-portable.zip"
+            Compress-Archive -Path "$appDir/*" -DestinationPath $zipPath -Force
+          } else {
+            throw "Missing distributable directory: $appDir"
+          }
+
+          $msi = Get-ChildItem -Path "desktop/build/compose/binaries/main/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($msi) {
+            Copy-Item -Force $msi.FullName "dist/QobearVPN-v$env:VER-windows-x64.msi"
+          }
+
+          $exe = Get-ChildItem -Path "desktop/build/compose/binaries/main/exe" -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($exe) {
+            Copy-Item -Force $exe.FullName "dist/QobearVPN-v$env:VER-windows-x64-setup.exe"
+          }
+
+          Get-ChildItem dist/
+
+      - name: Upload Windows Portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: QobearVPN-v${{ steps.meta.outputs.version_name }}-windows-x64-portable
+          path: dist/*-windows-x64-portable.zip
+          retention-days: 30
+
+      - name: Upload Windows MSI Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: QobearVPN-v${{ steps.meta.outputs.version_name }}-windows-x64-msi
+          path: dist/*.msi
+          retention-days: 30
+
+      - name: Upload Windows EXE Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: QobearVPN-v${{ steps.meta.outputs.version_name }}-windows-x64-exe
+          path: dist/*-windows-x64-setup.exe
+          retention-days: 30
+
+      - name: Publish Windows assets to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.meta.outputs.version_name }}
+          name: QobearVPN v${{ steps.meta.outputs.version_name }}
+          generate_release_notes: true
+          files: dist/*
