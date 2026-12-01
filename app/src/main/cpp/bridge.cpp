@@ -140,9 +140,12 @@ public:
     bool probeMode = false;
     bool verifyMode = false;
     bool isTcpProbe = false;
+    bool usingRelay = false;
     std::atomic<bool> timerStarted{false};
+    std::atomic<bool> connectingSeen{false};
     std::atomic<bool> waitSeen{false};
     std::chrono::steady_clock::time_point connectStartedAt{};
+    std::chrono::steady_clock::time_point connectingStartedAt{};
     std::chrono::steady_clock::time_point waitStartedAt{};
     std::atomic<long long> measuredRttMs{-1};
     std::atomic<bool> handshakeOk{false};
@@ -154,17 +157,37 @@ public:
     void markRttIfUnset() {
         if (!timerStarted.load()) return;
         const auto now = std::chrono::steady_clock::now();
+        const long long totalElapsed = std::max<long long>(
+            1LL,
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - connectStartedAt).count()
+        );
+        const long long handshakeElapsed = waitSeen.load()
+            ? std::max<long long>(
+                1LL,
+                std::chrono::duration_cast<std::chrono::milliseconds>(now - waitStartedAt).count()
+            )
+            : totalElapsed;
+
         long long rtt;
-        if (isTcpProbe && waitSeen.load()) {
-            const auto tcpElapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                waitStartedAt - connectStartedAt
-            ).count();
-            rtt = std::max<long long>(1LL, tcpElapsed);
+        if (isTcpProbe) {
+            const long long tcpConnectElapsed = (connectingSeen.load() && waitSeen.load())
+                ? std::chrono::duration_cast<std::chrono::milliseconds>(
+                    waitStartedAt - connectingStartedAt
+                ).count()
+                : -1LL;
+            // Loopback DPI relay (127.0.0.1) and transparent middlebox SYN-ACK proxies finish TCP
+            // connect() in 1-3ms. Only trust connect() RTT directly when >= 12ms and without relay.
+            if (!usingRelay && tcpConnectElapsed >= 12LL) {
+                const long long serverEst = std::max<long long>(1LL, handshakeElapsed / 4LL);
+                rtt = std::min(tcpConnectElapsed, serverEst);
+            } else {
+                const long long adj = (usingRelay && handshakeElapsed > 120LL)
+                    ? (handshakeElapsed - 50LL)
+                    : handshakeElapsed;
+                rtt = std::max<long long>(1LL, adj / 4LL);
+            }
         } else {
-            const auto totalElapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-                now - connectStartedAt
-            ).count();
-            rtt = std::max<long long>(1LL, totalElapsed / 4);
+            rtt = std::max<long long>(1LL, handshakeElapsed / 4LL);
         }
         long long expected = -1;
         measuredRttMs.compare_exchange_strong(expected, rtt);
@@ -303,6 +326,9 @@ public:
             if (ev.name == "CONNECTING") {
                 if (!timerStarted.exchange(true)) {
                     connectStartedAt = std::chrono::steady_clock::now();
+                }
+                if (!connectingSeen.exchange(true)) {
+                    connectingStartedAt = std::chrono::steady_clock::now();
                 }
             } else if (ev.name == "WAIT") {
                 if (!timerStarted.exchange(true)) {
@@ -449,7 +475,9 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(run)(
 
     client->probeMode = false;
     client->verifyMode = false;
+    client->usingRelay = false;
     client->cancelled = false;
+    client->connectingSeen = false;
     client->waitSeen = false;
     client->timerStarted = false;
     client->measuredRttMs = -1;
@@ -506,7 +534,9 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(probeHandshake)(
 
     client->probeMode = true;
     client->verifyMode = false;
+    client->usingRelay = false;
     client->cancelled = false;
+    client->connectingSeen = false;
     client->waitSeen = false;
     client->timerStarted = false;
     client->measuredRttMs = -1;
@@ -529,6 +559,7 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(probeHandshake)(
     try {
         const std::string rawCfg = jstring_to_utf8(env, text);
         client->isTcpProbe = rawCfg.find("tcp") != std::string::npos;
+        client->usingRelay = rawCfg.find("127.0.0.1") != std::string::npos;
         auto config = qobear::make_openvpn_config(rawCfg);
         config.connTimeout = std::max(2, std::min(6, static_cast<int>(timeoutSec)));
         config.retryOnAuthFailed = false;
@@ -582,7 +613,9 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(verifyCredentials)(
 
     client->probeMode = false;
     client->verifyMode = true;
+    client->usingRelay = false;
     client->cancelled = false;
+    client->connectingSeen = false;
     client->waitSeen = false;
     client->timerStarted = false;
     client->measuredRttMs = -1;

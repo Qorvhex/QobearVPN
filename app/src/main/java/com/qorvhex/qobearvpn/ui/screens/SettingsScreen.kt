@@ -38,7 +38,6 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -70,7 +69,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.qorvhex.qobearvpn.core.AccountVerifyResult
 import com.qorvhex.qobearvpn.data.AppSettings
 import com.qorvhex.qobearvpn.data.QobearCatalog
 import com.qorvhex.qobearvpn.model.Account
@@ -94,13 +92,12 @@ fun SettingsScreen(
     settings: AppSettings,
     vpnActive: Boolean,
     strings: QobearStrings,
-    onVerifyAndSaveAccount: (
+    onSaveAccount: (
         id: String?,
         provider: AccountProvider,
         user: String,
         pass: String,
-        forceUnverified: Boolean,
-        onResult: (AccountVerifyResult) -> Unit,
+        onDone: (errorCode: String?) -> Unit,
     ) -> Unit,
     onSelectAccount: (String) -> Unit,
     onRemoveAccount: (String) -> Unit,
@@ -159,11 +156,11 @@ fun SettingsScreen(
             strings = strings,
             onDismiss = { showAccountDialog = false },
             onOpenGuide = { prov -> guideProvider = prov },
-            onVerifyAndSave = { u, p, forceUnverified, onDone ->
+            onSaveAccount = { u, p, onDone ->
                 val targetProvider = editingAccount?.provider ?: dialogProvider
-                onVerifyAndSaveAccount(editingAccount?.id, targetProvider, u, p, forceUnverified) { res ->
-                    onDone(res)
-                    if (res is AccountVerifyResult.Verified) {
+                onSaveAccount(editingAccount?.id, targetProvider, u, p) { errCode ->
+                    onDone(errCode)
+                    if (errCode == null) {
                         showAccountDialog = false
                     }
                 }
@@ -645,11 +642,13 @@ private fun ProviderAccountsCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (!acc.lastError.isNullOrBlank()) {
+                        if (acc.auth == AuthState.FAILED || !acc.lastError.isNullOrBlank()) {
                             Text(
-                                text = strings.errorMessage(acc.lastError),
+                                text = strings.errorMessage(acc.lastError)
+                                    .ifBlank { strings.accountWrongCredentials },
                                 color = palette.nothingRed,
                                 fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
                             )
                         } else if (acc.auth == AuthState.ACCEPTED) {
                             Text(
@@ -787,20 +786,18 @@ private fun AccountEditorDialog(
     strings: QobearStrings,
     onDismiss: () -> Unit,
     onOpenGuide: (AccountProvider) -> Unit,
-    onVerifyAndSave: (
+    onSaveAccount: (
         user: String,
         pass: String,
-        forceUnverified: Boolean,
-        onDone: (AccountVerifyResult) -> Unit,
+        onDone: (errorCode: String?) -> Unit,
     ) -> Unit,
 ) {
     val palette = LocalNothingPalette.current
     var user by remember { mutableStateOf(existing?.username.orEmpty()) }
     var pass by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
-    var verifying by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
-    var allowUnverifiedFallback by remember { mutableStateOf(false) }
 
     val valid = user.isNotBlank() && pass.isNotEmpty()
     val titleText = if (provider == AccountProvider.PROTON) {
@@ -825,7 +822,7 @@ private fun AccountEditorDialog(
     }
 
     AlertDialog(
-        onDismissRequest = { if (!verifying) onDismiss() },
+        onDismissRequest = { if (!saving) onDismiss() },
         containerColor = palette.surfaceCard,
         title = {
             Text(
@@ -845,10 +842,9 @@ private fun AccountEditorDialog(
                     onValueChange = {
                         user = it
                         errorMsg = null
-                        allowUnverifiedFallback = false
                     },
                     label = { Text(userLabel) },
-                    enabled = !verifying,
+                    enabled = !saving,
                     singleLine = true,
                 )
                 OutlinedTextField(
@@ -856,14 +852,13 @@ private fun AccountEditorDialog(
                     onValueChange = {
                         pass = it
                         errorMsg = null
-                        allowUnverifiedFallback = false
                     },
                     label = { Text(passLabel) },
-                    enabled = !verifying,
+                    enabled = !saving,
                     singleLine = true,
                     visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
-                        IconButton(onClick = { visible = !visible }, enabled = !verifying) {
+                        IconButton(onClick = { visible = !visible }, enabled = !saving) {
                             Icon(
                                 if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                 contentDescription = null,
@@ -871,24 +866,6 @@ private fun AccountEditorDialog(
                         }
                     },
                 )
-
-                if (verifying) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = palette.nothingRed,
-                        )
-                        Text(
-                            text = strings.verifyingAccount,
-                            color = palette.textSecondary,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
 
                 errorMsg?.let { msg ->
                     Text(
@@ -898,29 +875,9 @@ private fun AccountEditorDialog(
                     )
                 }
 
-                if (allowUnverifiedFallback && valid && !verifying) {
-                    TextButton(
-                        onClick = {
-                            verifying = true
-                            onVerifyAndSave(user.trim(), pass, true) { res ->
-                                verifying = false
-                                if (res is AccountVerifyResult.NetworkError) {
-                                    errorMsg = strings.accountVerifyNetworkErr(res.reason)
-                                }
-                            }
-                        },
-                    ) {
-                        Text(
-                            text = strings.saveWithoutVerify,
-                            color = palette.textSecondary,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
-
                 OutlinedButton(
                     onClick = { onOpenGuide(provider) },
-                    enabled = !verifying,
+                    enabled = !saving,
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, palette.borderHairline),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
@@ -944,27 +901,18 @@ private fun AccountEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (valid && !verifying) {
-                        verifying = true
+                    if (valid && !saving) {
+                        saving = true
                         errorMsg = null
-                        allowUnverifiedFallback = false
-                        onVerifyAndSave(user.trim(), pass, false) { result ->
-                            verifying = false
-                            when (result) {
-                                AccountVerifyResult.Verified -> Unit
-                                AccountVerifyResult.AuthFailed -> {
-                                    errorMsg = strings.accountVerifyInvalid
-                                    allowUnverifiedFallback = false
-                                }
-                                is AccountVerifyResult.NetworkError -> {
-                                    errorMsg = strings.accountVerifyNetworkErr(result.reason)
-                                    allowUnverifiedFallback = true
-                                }
+                        onSaveAccount(user.trim(), pass) { errCode ->
+                            saving = false
+                            if (errCode != null) {
+                                errorMsg = strings.bannerText(errCode)
                             }
                         }
                     }
                 },
-                enabled = valid && !verifying,
+                enabled = valid && !saving,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.nothingRed,
                     contentColor = palette.onAccent,
@@ -972,11 +920,11 @@ private fun AccountEditorDialog(
                     disabledContentColor = palette.disabledText,
                 ),
             ) {
-                Text(strings.verifyAndSave)
+                Text(strings.saveAccount)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !verifying) {
+            TextButton(onClick = onDismiss, enabled = !saving) {
                 Text(strings.cancelAction, color = palette.textSecondary)
             }
         },

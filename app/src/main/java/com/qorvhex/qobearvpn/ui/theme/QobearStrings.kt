@@ -167,6 +167,8 @@ class QobearStrings(val fa: Boolean) {
     }
     val saveWithoutVerify = if (fa) "ثبت موقت بدون تایید آنلاین" else "Save Unverified"
     val verifyAndSave = if (fa) "بررسی و ثبت" else "Verify & Save"
+    val saveAccount = if (fa) "ذخیره اکانت" else "Save Account"
+    val accountWrongCredentials = if (fa) "نام کاربری یا رمز عبور اشتباه است." else "Incorrect username or password."
     val accountVerifiedBadge = if (fa) "تایید شده" else "Verified"
 
     // Step-by-step Account & OpenVPN Guides
@@ -180,7 +182,7 @@ class QobearStrings(val fa: Boolean) {
             "۲. تایید ایمیل" to "به صندوق ایمیل خود بروید و روی لینک تایید ارسال‌شده از طرف TunnelBear کلیک کنید تا حساب شما فعال شود.",
             "۳. نکته مهم درباره احراز هویت دومرحله‌ای (2FA)" to "برای اتصال OpenVPN در این کلاینت، احراز هویت دومرحله‌ای باید غیرفعال باشد یا تنظیمات دستی بدون کد یک‌بارمصرف مجاز باشد.",
             "۴. دریافت یوزرنیم و پسوورد OpenVPN" to "طبق مستندات رسمی TunnelBear، این سرویس یوزرنیم و پسوورد جداگانه‌ای برای OpenVPN نمی‌دهد؛ نام کاربری OpenVPN همان آدرس ایمیل ثبت‌نامی شما و رمز عبور همان رمز عبور اصلی اکانت TunnelBear است.",
-            "۵. ثبت و بررسی در برنامه" to "ایمیل و رمز عبور خود را در فرم ثبت اکانت وارد کرده و دکمه «بررسی و ثبت» را بزنید تا اتصال واقعی آزمایش و تایید شود."
+            "۵. ذخیره در برنامه" to "ایمیل و رمز عبور خود را در فرم ثبت اکانت وارد کرده و دکمه «ذخیره اکانت» را بزنید. در صورت نادرست بودن اطلاعات، هنگام اتصال خطای اکانت زیر حساب نمایش داده می‌شود."
         )
     } else {
         listOf(
@@ -188,7 +190,7 @@ class QobearStrings(val fa: Boolean) {
             "2. Verify Your Email" to "Open your inbox and click the verification link sent by TunnelBear to activate your account.",
             "3. Two-Factor Authentication Note" to "Manual OpenVPN login does not prompt for 2FA codes; disable 2FA if OpenVPN authentication is rejected.",
             "4. Your OpenVPN Credentials" to "Per TunnelBear's official documentation, there are no separate OpenVPN credentials: your OpenVPN Username is your TunnelBear account email address, and your OpenVPN Password is your TunnelBear account password.",
-            "5. Verify & Save" to "Enter your email and password in the dialog and tap Verify & Save to test real server authentication."
+            "5. Save in QobearVPN" to "Enter your email and password and tap Save Account. Any authentication error will be flagged beneath the account if rejected during connection."
         )
     }
     val protonGuideSteps: List<Pair<String, String>> = if (fa) {
@@ -197,7 +199,7 @@ class QobearStrings(val fa: Boolean) {
             "۲. ورود به داشبورد وب پروتون" to "با ایمیل و رمز عبور اصلی پروتون وارد سایت account.protonvpn.com شوید. (توجه: رمز ورود به سایت برای OpenVPN کار نمی‌کند!)",
             "۳. پیدا کردن بخش OpenVPN / IKEv2" to "در منوی سمت چپ داشبورد روی بخش Account کلیک کنید و صفحه را به پایین اسکرول کنید تا به قسمت «OpenVPN / IKEv2 username» برسید.",
             "۴. کپی کردن یوزرنیم و پسوورد اختصاصی" to "در این بخش دو مقدار تصادفی و اختصاصی برای اتصال دستی می‌بینید: OpenVPN / IKEv2 Username و OpenVPN / IKEv2 Password (روی Show کلیک کنید و هر دو را کپی کنید). این مشخصات در پلن رایگان هم فعال هستند.",
-            "۵. ثبت در برنامه و نکته AdBlock" to "یوزرنیم و پسوورد OpenVPN/IKEv2 را در کادر بالا وارد کنید و دکمه «بررسی و ثبت» را بزنید. نیازی به اضافه کردن پسوند +f2 نیست؛ گزینه AdBlock داخل تنظیمات به‌صورت خودکار تبلیغات را مسدود می‌کند."
+            "۵. ثبت در برنامه و نکته AdBlock" to "یوزرنیم و پسوورد OpenVPN/IKEv2 را در کادر بالا وارد کرده و دکمه «ذخیره اکانت» را بزنید. نیازی به اضافه کردن پسوند +f2 نیست؛ گزینه AdBlock داخل تنظیمات به‌صورت خودکار تبلیغات را مسدود می‌کند."
         )
     } else {
         listOf(
@@ -205,7 +207,7 @@ class QobearStrings(val fa: Boolean) {
             "2. Sign In to the Web Dashboard" to "Log in at account.protonvpn.com with your regular Proton account email and password. (Note: your main login password will NOT work for OpenVPN.)",
             "3. Open Account -> OpenVPN / IKEv2" to "From the dashboard menu, go to the Account tab and scroll down to the 'OpenVPN / IKEv2 username' section.",
             "4. Copy Your Dedicated OpenVPN Credentials" to "Reveal and copy the auto-generated OpenVPN / IKEv2 Username and OpenVPN / IKEv2 Password. These work on both Free and paid Proton VPN tiers.",
-            "5. Verify & Save in QobearVPN" to "Paste the OpenVPN/IKEv2 username and password above and tap Verify & Save. Leave AdBlock toggling to QobearVPN Settings."
+            "5. Save in QobearVPN" to "Paste the OpenVPN/IKEv2 username and password above and tap Save Account. Leave AdBlock toggling to QobearVPN Settings."
         )
     }
     val openTunnelBearWeb = if (fa) "باز کردن سایت ثبت‌نام TunnelBear" else "Open TunnelBear Sign-Up"
@@ -285,6 +287,9 @@ class QobearStrings(val fa: Boolean) {
             code.startsWith("DELETED_CUSTOM:") -> {
                 val n = code.removePrefix("DELETED_CUSTOM:")
                 if (fa) "$n سرور شخصی با موفقیت حذف شد." else "$n custom profile(s) deleted."
+            }
+            code == "ACCOUNT_SAVED" -> {
+                if (fa) "اکانت با موفقیت ذخیره شد." else "Account saved."
             }
             code == "ACCOUNT_VERIFIED" -> {
                 if (fa) "اکانت توسط سرور تایید و با موفقیت ثبت شد." else "Account verified and saved."

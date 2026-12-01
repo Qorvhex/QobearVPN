@@ -188,6 +188,22 @@ fun QobearApp(vm: QobearViewModel = viewModel()) {
         }
     }
 
+    var handledAuthRedirect by remember { mutableStateOf(false) }
+    LaunchedEffect(connection.phase, connection.error) {
+        val err = connection.error
+        val isAccountAuthError = connection.phase == ConnectionPhase.ERROR &&
+            (err == "AUTH_FAILED" || err == "PROTON_AUTH_FAILED")
+        if (isAccountAuthError && err != null) {
+            if (!handledAuthRedirect) {
+                handledAuthRedirect = true
+                currentTab = MainTab.SETTINGS
+                vm.showBanner(err)
+            }
+        } else if (connection.phase != ConnectionPhase.ERROR) {
+            handledAuthRedirect = false
+        }
+    }
+
     QobearTheme(
         themeMode = settings.themeMode,
         language = settings.language,
@@ -436,7 +452,7 @@ fun QobearApp(vm: QobearViewModel = viewModel()) {
                                             settings = settings,
                                             vpnActive = connection.active,
                                             strings = strings,
-                                            onVerifyAndSaveAccount = vm::verifyAndSaveAccount,
+                                            onSaveAccount = vm::saveAccount,
                                             onSelectAccount = vm::selectAccount,
                                             onRemoveAccount = vm::removeAccount,
                                             onSelectBypassRegion = vm::setBypassRegion,

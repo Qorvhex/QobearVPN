@@ -10,8 +10,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.qorvhex.qobearvpn.core.AccountVerifier
-import com.qorvhex.qobearvpn.core.AccountVerifyResult
 import com.qorvhex.qobearvpn.core.ConfigArchiveExtractor
 import com.qorvhex.qobearvpn.core.OpenVpnLatency
 import com.qorvhex.qobearvpn.core.ProfileImporter
@@ -151,52 +149,38 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun verifyAndSaveAccount(
+    fun saveAccount(
         id: String?,
         provider: AccountProvider,
         username: String,
         password: String,
-        forceUnverified: Boolean = false,
-        onResult: (AccountVerifyResult) -> Unit,
+        onDone: (errorCode: String?) -> Unit,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val result = if (forceUnverified) {
-                AccountVerifyResult.Verified
-            } else {
-                AccountVerifier.verify(
-                    context = getApplication(),
-                    provider = provider,
-                    username = username.trim(),
+            val errCode = try {
+                val acc = repo.saveAccount(
+                    id = id,
+                    username = username,
                     password = password,
-                    profiles = catalog.value.profiles,
-                    bypassRegion = settings.value.bypassRegion,
-                    dpiBypass = settings.value.dpiBypassEnabled,
+                    provider = provider,
+                    authState = AuthState.UNKNOWN,
                 )
-            }
-
-            if (result is AccountVerifyResult.Verified) {
-                try {
-                    val authState = if (forceUnverified) AuthState.UNKNOWN else AuthState.ACCEPTED
-                    val acc = repo.saveAccount(id, username, password, provider = provider, authState = authState)
-                    repo.selectAccount(acc.id)
-                    val err = OpenVpnRuntime.connection.value.error
-                    if (err == "AUTH_FAILED" || err == "ACCOUNT_REQUIRED" ||
-                        err == "PROTON_AUTH_FAILED" || err == "PROTON_ACCOUNT_REQUIRED"
-                    ) {
-                        OpenVpnRuntime.clearError()
-                    }
-                    _bannerMessage.value = if (forceUnverified) "ACCOUNT_SAVED_UNVERIFIED" else "ACCOUNT_VERIFIED"
-                } catch (e: Exception) {
-                    ConnectionLogStore.append("Account", "Save failed: ${e.message}", isError = true)
-                    _bannerMessage.value = "SAVE_FAILED"
-                    withContext(Dispatchers.Main) {
-                        onResult(AccountVerifyResult.NetworkError("SAVE_FAILED"))
-                    }
-                    return@launch
+                repo.selectAccount(acc.id)
+                val err = OpenVpnRuntime.connection.value.error
+                if (err == "AUTH_FAILED" || err == "ACCOUNT_REQUIRED" ||
+                    err == "PROTON_AUTH_FAILED" || err == "PROTON_ACCOUNT_REQUIRED"
+                ) {
+                    OpenVpnRuntime.clearError()
                 }
+                _bannerMessage.value = "ACCOUNT_SAVED"
+                null
+            } catch (e: Exception) {
+                ConnectionLogStore.append("Account", "Save failed: ${e.message}", isError = true)
+                _bannerMessage.value = "SAVE_FAILED"
+                "SAVE_FAILED"
             }
             withContext(Dispatchers.Main) {
-                onResult(result)
+                onDone(errCode)
             }
         }
     }

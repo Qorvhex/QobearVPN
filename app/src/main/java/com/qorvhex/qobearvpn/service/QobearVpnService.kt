@@ -688,12 +688,8 @@ class QobearVpnService : VpnService() {
                     "Starting OpenVPN 3 session (${bypassRegion.id}, mode=${connectionMode.id})"
                 )
                 val err = OpenVpnNative.run(handle, effectiveConfig, username, password, this)
-                if (err == "CREDENTIALS_REJECTED" && accountId == OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL) {
-                    terminalError = "CUSTOM_AUTH_FAILED"
-                    OpenVpnRuntime.clearTransientProfileCredentials(profileId)
-                    runCatching { repo.clearProfileCredentials(profileId) }.onFailure {
-                        ConnectionLogStore.append(TAG, "Failed clearing rejected custom creds: ${it.message}", isError = true)
-                    }
+                if (err == "CREDENTIALS_REJECTED") {
+                    markAuthRejected()
                 }
                 if (terminalError == null && err.isNotEmpty()) terminalError = err
             } catch (_: CancellationException) {
@@ -965,6 +961,33 @@ class QobearVpnService : VpnService() {
             }
         }
 
+        private fun markAuthRejected() {
+            when (accountId) {
+                OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL -> {
+                    terminalError = "CUSTOM_AUTH_FAILED"
+                    OpenVpnRuntime.clearTransientProfileCredentials(profileId)
+                    runCatching { repo.clearProfileCredentials(profileId) }.onFailure {
+                        ConnectionLogStore.append(TAG, "Failed clearing bad custom creds: ${it.message}", isError = true)
+                    }
+                }
+                OpenVpnRuntime.SELF_CREDENTIAL -> {
+                    terminalError = "CUSTOM_AUTH_FAILED"
+                }
+                else -> {
+                    val isProtonAcc = repo.data.value.accounts.firstOrNull { it.id == accountId }?.provider == AccountProvider.PROTON
+                    val errCode = if (isProtonAcc) "PROTON_AUTH_FAILED" else "AUTH_FAILED"
+                    terminalError = errCode
+                    runCatching {
+                        repo.updateAccount(accountId) {
+                            it.copy(auth = AuthState.FAILED, lastError = errCode)
+                        }
+                    }.onFailure {
+                        ConnectionLogStore.append(TAG, "Failed marking account auth failure: ${it.message}", isError = true)
+                    }
+                }
+            }
+        }
+
         @Keep
         fun onCoreEvent(name: String, error: Boolean) {
             if (activeSession !== this || stopped.get()) return
@@ -983,30 +1006,7 @@ class QobearVpnService : VpnService() {
             }
 
             if (name == "AUTH_FAILED") {
-                when (accountId) {
-                    OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL -> {
-                        terminalError = "CUSTOM_AUTH_FAILED"
-                        OpenVpnRuntime.clearTransientProfileCredentials(profileId)
-                        runCatching { repo.clearProfileCredentials(profileId) }.onFailure {
-                            ConnectionLogStore.append(TAG, "Failed clearing bad custom creds: ${it.message}", isError = true)
-                        }
-                    }
-                    OpenVpnRuntime.SELF_CREDENTIAL -> {
-                        terminalError = "CUSTOM_AUTH_FAILED"
-                    }
-                    else -> {
-                        val isProtonAcc = repo.data.value.accounts.firstOrNull { it.id == accountId }?.provider == AccountProvider.PROTON
-                        val errCode = if (isProtonAcc) "PROTON_AUTH_FAILED" else "AUTH_FAILED"
-                        terminalError = errCode
-                        runCatching {
-                            repo.updateAccount(accountId) {
-                                it.copy(auth = AuthState.FAILED, lastError = errCode)
-                            }
-                        }.onFailure {
-                            ConnectionLogStore.append(TAG, "Failed marking account auth failure: ${it.message}", isError = true)
-                        }
-                    }
-                }
+                markAuthRejected()
             } else if (error && terminalError == null) {
                 terminalError = when (name) {
                     "CERT_VERIFY_FAIL", "TLS_VERSION_MIN", "CONNECTION_TIMEOUT", "NETWORK_UNREACHABLE" -> name
