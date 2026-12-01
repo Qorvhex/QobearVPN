@@ -39,6 +39,13 @@ set(OVPN_SOURCES
     "${DEPS}/lz4-1.10.0/lib/lz4.c"
 )
 
+set(WIN_EXTRA_INCLUDES
+    "${REPO_ROOT}/third_party/wintun/wintun/include"
+)
+if(DEFINED VCPKG_INCLUDE_DIR AND EXISTS "${VCPKG_INCLUDE_DIR}")
+    list(APPEND WIN_EXTRA_INCLUDES "${VCPKG_INCLUDE_DIR}")
+endif()
+
 add_library(qobearopenvpn SHARED bridge_win.cpp ${OVPN_SOURCES})
 target_include_directories(qobearopenvpn PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}"
@@ -46,6 +53,7 @@ target_include_directories(qobearopenvpn PRIVATE
     "${CORE}"
     "${DEPS}/asio-asio-1-30-2/asio/include"
     "${DEPS}/lz4-1.10.0/lib"
+    ${WIN_EXTRA_INCLUDES}
     ${JNI_INCLUDE_DIRS}
 )
 target_compile_definitions(qobearopenvpn PRIVATE
@@ -91,6 +99,7 @@ target_include_directories(qobear_profile_check PRIVATE
     "${CORE}"
     "${DEPS}/asio-asio-1-30-2/asio/include"
     "${DEPS}/lz4-1.10.0/lib"
+    ${WIN_EXTRA_INCLUDES}
 )
 target_compile_definitions(qobear_profile_check PRIVATE
     WIN32_LEAN_AND_MEAN

@@ -64,7 +64,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          cmake -S desktop/src/main/cpp -B build/win-native -A x64 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+          $vcpkgRoot = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { "C:\vcpkg" }
+          & "$vcpkgRoot\vcpkg.exe" install tap-windows6:x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $vcpkgInclude = "$vcpkgRoot\installed\x64-windows\include"
+          cmake -S desktop/src/main/cpp -B build/win-native -A x64 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" "-DVCPKG_INCLUDE_DIR=$vcpkgInclude"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/win-native --config Release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
