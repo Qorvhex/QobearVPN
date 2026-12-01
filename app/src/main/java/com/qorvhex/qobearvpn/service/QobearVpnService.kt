@@ -61,6 +61,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.FileDescriptor
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.Locale
@@ -836,11 +837,22 @@ class QobearVpnService : VpnService() {
             if (stopped.get() || activeSession !== this) return@synchronized -1
             if (connectionMode == ConnectionMode.PROXY) {
                 return@synchronized try {
-                    val pair = Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0)
-                    val stackPfd = ParcelFileDescriptor.dup(pair[0])
-                    val ovpnPfd = ParcelFileDescriptor.dup(pair[1])
-                    runCatching { Os.close(pair[0]) }
-                    runCatching { Os.close(pair[1]) }
+                    val fd0 = FileDescriptor()
+                    val fd1 = FileDescriptor()
+                    Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, fd0, fd1)
+                    val stackPfd = try {
+                        ParcelFileDescriptor.dup(fd0)
+                    } finally {
+                        runCatching { Os.close(fd0) }
+                    }
+                    val ovpnPfd = try {
+                        ParcelFileDescriptor.dup(fd1)
+                    } catch (e: Exception) {
+                        runCatching { stackPfd.close() }
+                        throw e
+                    } finally {
+                        runCatching { Os.close(fd1) }
+                    }
 
                     val effectiveDns = settingsStore.settings.value.effectiveDnsServers()
                         .ifEmpty { proxyDnsServers.toList() }

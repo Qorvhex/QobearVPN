@@ -46,7 +46,7 @@ class TunPacketStack(
     @Volatile
     private var closed = false
 
-    private data class TcpKey(val localPort: Int, val remoteIp: Int, val remotePort: Int)
+    internal data class TcpKey(val localPort: Int, val remoteIp: Int, val remotePort: Int)
 
     private val tcpSockets = ConcurrentHashMap<TcpKey, TcpVirtualSocket>()
     private val udpListeners = ConcurrentHashMap<Int, (Int, Int, ByteArray) -> Unit>()
@@ -242,7 +242,7 @@ class TunPacketStack(
     private fun allocEphemeralPort(): Int {
         repeat(256) {
             val p = 32768 + (nextEphemeralPort.getAndIncrement() and 0x3FFF)
-            if (p !in udpListeners &&
+            if (!udpListeners.containsKey(p) &&
                 tcpSockets.keys.none { it.localPort == p } &&
                 reservedPorts.add(p)
             ) {
@@ -359,7 +359,7 @@ class TunPacketStack(
         val seqEnd: Long get() = (seqStart + seqLen) and 0xFFFFFFFFL
     }
 
-    inner class TcpVirtualSocket(private val key: TcpKey) {
+    inner class TcpVirtualSocket internal constructor(private val key: TcpKey) {
         private val lock = ReentrantLock()
         private val rxReady = lock.newCondition()
         private val txReady = lock.newCondition()
