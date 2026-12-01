@@ -2,7 +2,6 @@ package com.qorvhex.qobearvpn.ui
 
 import android.Manifest
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -20,7 +19,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -79,7 +77,6 @@ import com.qorvhex.qobearvpn.ui.components.MainTab
 import com.qorvhex.qobearvpn.ui.components.NothingCapsuleNavBar
 import com.qorvhex.qobearvpn.ui.screens.HomeScreen
 import com.qorvhex.qobearvpn.ui.screens.LogsScreen
-import com.qorvhex.qobearvpn.ui.screens.OnboardingScreen
 import com.qorvhex.qobearvpn.ui.screens.ServersScreen
 import com.qorvhex.qobearvpn.ui.screens.SettingsScreen
 import com.qorvhex.qobearvpn.ui.screens.SplitTunnelScreen
@@ -111,11 +108,14 @@ fun QobearApp(vm: QobearViewModel = viewModel()) {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val pendingId = vm.pendingConnectProfileId
+        val preserveAuto = vm.pendingConnectPreserveAutoFastest
         vm.pendingConnectProfileId = null
         vm.pendingConnectAccountId = null
+        vm.pendingConnectPreserveAutoFastest = false
         val pendingProfile = pendingId?.let { id -> catalog.profiles.firstOrNull { it.id == id } }
         when {
-            result.resultCode == Activity.RESULT_OK && pendingProfile != null -> vm.connectProfile(pendingProfile)
+            result.resultCode == Activity.RESULT_OK && pendingProfile != null ->
+                vm.connectProfile(pendingProfile, preserveAutoFastest = preserveAuto)
             result.resultCode != Activity.RESULT_OK && pendingId != null -> {
                 OpenVpnRuntime.clearTransientProfileCredentials(pendingId)
                 vm.showBanner("VPN_DENIED")
@@ -128,6 +128,7 @@ fun QobearApp(vm: QobearViewModel = viewModel()) {
         ActivityResultContracts.RequestPermission()
     ) { _ ->
         val pendingId = vm.pendingConnectProfileId
+        val preserveAuto = vm.pendingConnectPreserveAutoFastest
         val pendingProfile = pendingId?.let { id -> catalog.profiles.firstOrNull { it.id == id } }
         if (pendingProfile != null) {
             val vpnIntent = VpnService.prepare(context)
@@ -136,11 +137,13 @@ fun QobearApp(vm: QobearViewModel = viewModel()) {
             } else {
                 vm.pendingConnectProfileId = null
                 vm.pendingConnectAccountId = null
-                vm.connectProfile(pendingProfile)
+                vm.pendingConnectPreserveAutoFastest = false
+                vm.connectProfile(pendingProfile, preserveAutoFastest = preserveAuto)
             }
         } else {
             vm.pendingConnectProfileId = null
             vm.pendingConnectAccountId = null
+            vm.pendingConnectPreserveAutoFastest = false
         }
     }
 
@@ -150,7 +153,7 @@ fun QobearApp(vm: QobearViewModel = viewModel()) {
         if (uris.isNotEmpty()) vm.importOvpnUris(uris)
     }
 
-    fun requestConnect(profile: Profile, accountId: String) {
+    fun requestConnect(profile: Profile, accountId: String, preserveAutoFastest: Boolean = false) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -159,6 +162,7 @@ fun QobearApp(vm: QobearViewModel = viewModel()) {
             if (!granted) {
                 vm.pendingConnectProfileId = profile.id
                 vm.pendingConnectAccountId = accountId
+                vm.pendingConnectPreserveAutoFastest = preserveAutoFastest
                 notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 return
             }
@@ -167,9 +171,10 @@ fun QobearApp(vm: QobearViewModel = viewModel()) {
         if (vpnIntent != null) {
             vm.pendingConnectProfileId = profile.id
             vm.pendingConnectAccountId = accountId
+            vm.pendingConnectPreserveAutoFastest = preserveAutoFastest
             vpnPermissionLauncher.launch(vpnIntent)
         } else {
-            vm.connectProfile(profile)
+            vm.connectProfile(profile, preserveAutoFastest = preserveAutoFastest)
         }
     }
 
@@ -253,216 +258,216 @@ fun QobearApp(vm: QobearViewModel = viewModel()) {
                     }
                 }
 
+                showingLogs -> {
+                    BackHandler { showingLogs = false }
+                    LogsScreen(
+                        logs = logs,
+                        strings = strings,
+                        onCopied = { vm.showBanner("COPIED") },
+                        onClear = { ConnectionLogStore.clear() },
+                        onBack = { showingLogs = false },
+                    )
+                }
+
                 else -> {
-                    AnimatedContent(
-                        targetState = settings.onboardingCompleted,
-                        transitionSpec = {
-                            (fadeIn(tween(360)) + scaleIn(initialScale = 0.96f, animationSpec = tween(360)))
-                                .togetherWith(fadeOut(tween(240)))
-                        },
-                        label = "rootOnboardingGate",
-                    ) { onboarded ->
-                        if (!onboarded) {
-                            OnboardingScreen(
-                                initialRegion = settings.bypassRegion,
-                                initialDpiBypass = settings.dpiBypassEnabled,
-                                initialLanguage = settings.language,
-                                onLanguageChange = vm::setLanguage,
-                                onComplete = { user, pass, region, dpiBypass, lang ->
-                                    vm.completeOnboarding(user, pass, region, dpiBypass, lang)
-                                },
-                            )
-                        } else if (showingLogs) {
-                            BackHandler { showingLogs = false }
-                            LogsScreen(
-                                logs = logs,
-                                strings = strings,
-                                onCopied = { vm.showBanner("COPIED") },
-                                onBack = { showingLogs = false },
-                            )
-                        } else {
-                            BackHandler(enabled = currentTab != MainTab.CONNECT) {
-                                currentTab = MainTab.CONNECT
+                    BackHandler(enabled = currentTab != MainTab.CONNECT) {
+                        currentTab = MainTab.CONNECT
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding(),
+                    ) {
+                        AnimatedContent(
+                            targetState = currentTab,
+                            modifier = Modifier.fillMaxSize(),
+                            transitionSpec = {
+                                val forward = targetState.ordinal > initialState.ordinal
+                                (slideInHorizontally(tween(300)) { w -> if (forward) w / 4 else -w / 4 } +
+                                    fadeIn(tween(260)))
+                                    .togetherWith(
+                                        slideOutHorizontally(tween(260)) { w -> if (forward) -w / 5 else w / 5 } +
+                                            fadeOut(tween(180))
+                                    )
+                            },
+                            label = "mainTabTransition",
+                        ) { tab ->
+                            fun launchProfileConnection(profile: Profile, switchToHome: Boolean = false) {
+                                val accountId = OpenVpnRuntime.resolveAccountId(
+                                    profile,
+                                    catalog.activeAccountId,
+                                    catalog.activeProtonAccountId,
+                                )
+                                when {
+                                    accountId != null -> {
+                                        requestConnect(profile, accountId, preserveAutoFastest = false)
+                                        if (switchToHome) currentTab = MainTab.CONNECT
+                                    }
+                                    !ProfileRuntime.isTunnelBear(profile) && !ProfileRuntime.isProton(profile) -> {
+                                        vm.selectProfile(profile.id)
+                                        customAuthProfileId = profile.id
+                                    }
+                                    ProfileRuntime.isProton(profile) -> {
+                                        vm.selectProfile(profile.id)
+                                        vm.showBanner("PROTON_ACCOUNT_REQUIRED")
+                                        currentTab = MainTab.SETTINGS
+                                    }
+                                    else -> {
+                                        vm.selectProfile(profile.id)
+                                        vm.showBanner("ACCOUNT_REQUIRED")
+                                        currentTab = MainTab.SETTINGS
+                                    }
+                                }
                             }
 
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .statusBarsPadding()
-                                    .navigationBarsPadding(),
-                            ) {
-                                AnimatedContent(
-                                    targetState = currentTab,
-                                    modifier = Modifier.fillMaxSize(),
-                                    transitionSpec = {
-                                        val forward = targetState.ordinal > initialState.ordinal
-                                        (slideInHorizontally(tween(300)) { w -> if (forward) w / 4 else -w / 4 } +
-                                            fadeIn(tween(260)))
-                                            .togetherWith(
-                                                slideOutHorizontally(tween(260)) { w -> if (forward) -w / 5 else w / 5 } +
-                                                    fadeOut(tween(180))
-                                            )
+                            fun triggerAutoBest(switchToHome: Boolean = false) {
+                                if (switchToHome) currentTab = MainTab.CONNECT
+                                vm.connectAutoBest(
+                                    onNeedVpnPermission = { best, acc ->
+                                        requestConnect(best, acc, preserveAutoFastest = true)
                                     },
-                                    label = "mainTabTransition",
-                                ) { tab ->
-                                    fun launchProfileConnection(profile: Profile, switchToHome: Boolean = false) {
-                                        val accountId = OpenVpnRuntime.resolveAccountId(profile, catalog.activeAccountId)
-                                        when {
-                                            accountId != null -> {
-                                                requestConnect(profile, accountId)
-                                                if (switchToHome) currentTab = MainTab.CONNECT
-                                            }
-                                            !ProfileRuntime.isTunnelBear(profile) -> {
-                                                vm.selectProfile(profile.id)
-                                                customAuthProfileId = profile.id
-                                            }
-                                            else -> {
-                                                vm.selectProfile(profile.id)
-                                                vm.showBanner("ACCOUNT_REQUIRED")
-                                                currentTab = MainTab.SETTINGS
+                                    onNeedCustomAuth = { customAuthProfileId = it.id },
+                                    onNeedTunnelBearAccount = { currentTab = MainTab.SETTINGS },
+                                )
+                            }
+
+                            when (tab) {
+                                MainTab.CONNECT -> HomeScreen(
+                                    catalog = catalog,
+                                    settings = settings,
+                                    connection = connection,
+                                    probingIds = probingIds,
+                                    probeTotal = probeTotal,
+                                    strings = strings,
+                                    onDismissError = { OpenVpnRuntime.clearError() },
+                                    onDialClick = {
+                                        if (connection.active) {
+                                            OpenVpnRuntime.disconnect(context)
+                                        } else if (settings.autoFastestSelected) {
+                                            triggerAutoBest(switchToHome = false)
+                                        } else {
+                                            val selected = catalog.profiles.firstOrNull { it.id == catalog.selectedProfileId }
+                                                ?: catalog.profiles.firstOrNull()
+                                            if (selected == null) {
+                                                vm.showBanner("NO_PROFILES")
+                                            } else {
+                                                launchProfileConnection(selected)
                                             }
                                         }
-                                    }
+                                    },
+                                    onOpenServers = { currentTab = MainTab.SERVERS },
+                                    onPingSelected = vm::pingSingle,
+                                    onOpenTelegram = {
+                                        if (!openTelegramChannel(context)) {
+                                            vm.showBanner("NO_INTENT_APP")
+                                        }
+                                    },
+                                    onOpenAccountSettings = { currentTab = MainTab.SETTINGS },
+                                    onRetryCustomAuth = { failedId ->
+                                        OpenVpnRuntime.clearError()
+                                        val targetId = failedId ?: catalog.selectedProfileId
+                                        val target = catalog.profiles.firstOrNull { it.id == targetId }
+                                        if (target != null && !target.selfContained &&
+                                            !ProfileRuntime.isTunnelBear(target) && !ProfileRuntime.isProton(target)
+                                        ) {
+                                            customAuthProfileId = target.id
+                                        }
+                                    },
+                                )
 
-                                    when (tab) {
-                                        MainTab.CONNECT -> HomeScreen(
-                                            catalog = catalog,
-                                            settings = settings,
-                                            connection = connection,
-                                            probingIds = probingIds,
-                                            probeTotal = probeTotal,
-                                            strings = strings,
-                                            onDismissError = { OpenVpnRuntime.clearError() },
-                                            onDialClick = {
-                                                if (connection.active) {
-                                                    OpenVpnRuntime.disconnect(context)
-                                                } else {
-                                                    val selected = catalog.profiles.firstOrNull { it.id == catalog.selectedProfileId }
-                                                        ?: catalog.profiles.firstOrNull()
-                                                    if (selected == null) {
-                                                        vm.showBanner("NO_PROFILES")
-                                                    } else {
-                                                        launchProfileConnection(selected)
-                                                    }
-                                                }
-                                            },
-                                            onAutoBestClick = {
-                                                vm.connectAutoBest(
-                                                    onNeedVpnPermission = { best, acc -> requestConnect(best, acc) },
-                                                    onNeedCustomAuth = { customAuthProfileId = it.id },
-                                                    onNeedTunnelBearAccount = { currentTab = MainTab.SETTINGS },
-                                                )
-                                            },
-                                            onOpenServers = { currentTab = MainTab.SERVERS },
-                                            onPingSelected = vm::pingSingle,
-                                            onOpenTelegram = {
-                                                if (!openTelegramChannel(context)) {
-                                                    vm.showBanner("NO_INTENT_APP")
-                                                }
-                                            },
-                                            onOpenAccountSettings = { currentTab = MainTab.SETTINGS },
-                                            onRetryCustomAuth = { failedId ->
-                                                OpenVpnRuntime.clearError()
-                                                val targetId = failedId ?: catalog.selectedProfileId
-                                                val target = catalog.profiles.firstOrNull { it.id == targetId }
-                                                if (target != null && !target.selfContained && !ProfileRuntime.isTunnelBear(target)) {
-                                                    customAuthProfileId = target.id
-                                                }
-                                            },
-                                        )
-
-                                        MainTab.SERVERS -> ServersScreen(
-                                            catalog = catalog,
-                                            connection = connection,
-                                            probingIds = probingIds,
-                                            probeTotal = probeTotal,
-                                            strings = strings,
-                                            onPingAll = vm::pingAll,
-                                            onPingSingle = vm::pingSingle,
-                                            onSelectAndConnect = { profile ->
-                                                launchProfileConnection(profile, switchToHome = true)
-                                            },
-                                            onAutoBest = {
-                                                vm.connectAutoBest(
-                                                    onNeedVpnPermission = { best, acc ->
-                                                        requestConnect(best, acc)
-                                                        currentTab = MainTab.CONNECT
-                                                    },
-                                                    onNeedCustomAuth = { customAuthProfileId = it.id },
-                                                    onNeedTunnelBearAccount = { currentTab = MainTab.SETTINGS },
-                                                )
-                                            },
-                                            onToggleFavorite = { vm.toggleFavorite(it.id) },
-                                            onDeleteCustom = { vm.removeCustomProfile(it.id) },
-                                            onImportOvpn = { importOvpnLauncher.launch(arrayOf("*/*")) },
-                                        )
-
-                                        MainTab.SPLIT -> SplitTunnelScreen(
-                                            config = splitConfig,
-                                            connectionActive = connection.active,
-                                            apps = apps,
-                                            loading = appsLoading,
-                                            strings = strings,
-                                            onLoadApps = vm::loadInstalledAppsIfNeeded,
-                                            onSave = vm::applySplitTunnelConfig,
-                                        )
-
-                                        MainTab.SETTINGS -> SettingsScreen(
-                                            catalog = catalog,
-                                            settings = settings,
-                                            vpnActive = connection.active,
-                                            strings = strings,
-                                            onSaveAccount = vm::saveAccount,
-                                            onSelectAccount = vm::selectAccount,
-                                            onRemoveAccount = vm::removeAccount,
-                                            onSelectBypassRegion = vm::setBypassRegion,
-                                            onSetDns = vm::setDns,
-                                            onSetLanBypass = vm::setLanBypass,
-                                            onSetAutoReconnect = vm::setAutoReconnect,
-                                            onSetDpiBypass = vm::setDpiBypassEnabled,
-                                            onSetTheme = vm::setThemeMode,
-                                            onSetLanguage = vm::setLanguage,
-                                            onOpenLogs = { showingLogs = true },
-                                            onReportBanner = vm::showBanner,
-                                        )
-                                    }
-                                }
-
-                                customAuthProfile?.let { target ->
-                                    CustomProfileAuthDialog(
-                                        profile = target,
-                                        strings = strings,
-                                        onDismiss = { customAuthProfileId = null },
-                                        onSubmit = { user, pass, savePassword ->
-                                            if (savePassword) {
-                                                vm.saveCustomProfileCredentials(target.id, user, pass) {
-                                                    customAuthProfileId = null
-                                                    requestConnect(target, OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL)
-                                                    currentTab = MainTab.CONNECT
-                                                }
-                                            } else {
-                                                customAuthProfileId = null
-                                                OpenVpnRuntime.setTransientProfileCredentials(target.id, user, pass)
-                                                requestConnect(target, OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL)
-                                                currentTab = MainTab.CONNECT
-                                            }
-                                        },
-                                    )
-                                }
-
-                                NothingCapsuleNavBar(
-                                    selected = currentTab,
+                                MainTab.SERVERS -> ServersScreen(
+                                    catalog = catalog,
+                                    settings = settings,
+                                    connection = connection,
+                                    probingIds = probingIds,
+                                    probeTotal = probeTotal,
                                     strings = strings,
-                                    onSelect = { currentTab = it },
-                                    modifier = Modifier.align(Alignment.BottomCenter),
+                                    onFilterChange = vm::setLastServerFilter,
+                                    onToggleSortFastest = { vm.setSortByFastest(!settings.sortByFastest) },
+                                    onToggleOnlyReachable = { vm.setOnlyReachable(!settings.onlyReachable) },
+                                    onPingAll = vm::pingAll,
+                                    onPingSingle = vm::pingSingle,
+                                    onSelectAndConnect = { profile ->
+                                        launchProfileConnection(profile, switchToHome = true)
+                                    },
+                                    onAutoBest = {
+                                        triggerAutoBest(switchToHome = true)
+                                    },
+                                    onToggleFavorite = { vm.toggleFavorite(it.id) },
+                                    onDeleteCustom = { vm.removeCustomProfile(it.id) },
+                                    onDeleteCustomBatch = vm::removeCustomProfiles,
+                                    onImportOvpn = { importOvpnLauncher.launch(arrayOf("*/*")) },
+                                )
+
+                                MainTab.SPLIT -> SplitTunnelScreen(
+                                    config = splitConfig,
+                                    connectionActive = connection.active,
+                                    apps = apps,
+                                    loading = appsLoading,
+                                    strings = strings,
+                                    onLoadApps = vm::loadInstalledAppsIfNeeded,
+                                    onSave = vm::applySplitTunnelConfig,
+                                )
+
+                                MainTab.SETTINGS -> SettingsScreen(
+                                    catalog = catalog,
+                                    settings = settings,
+                                    vpnActive = connection.active,
+                                    strings = strings,
+                                    onVerifyAndSaveAccount = vm::verifyAndSaveAccount,
+                                    onSelectAccount = vm::selectAccount,
+                                    onRemoveAccount = vm::removeAccount,
+                                    onSelectBypassRegion = vm::setBypassRegion,
+                                    onSetDns = vm::setDns,
+                                    onSetLanBypass = vm::setLanBypass,
+                                    onSetAutoReconnect = vm::setAutoReconnect,
+                                    onSetDpiBypass = vm::setDpiBypassEnabled,
+                                    onSetAdBlock = vm::setAdBlockEnabled,
+                                    onSetConnectionMode = vm::setConnectionMode,
+                                    onSetProxyPort = vm::setProxyPort,
+                                    onSetTheme = vm::setThemeMode,
+                                    onSetLanguage = vm::setLanguage,
+                                    onOpenLogs = { showingLogs = true },
+                                    onReportBanner = vm::showBanner,
                                 )
                             }
                         }
+
+                        customAuthProfile?.let { target ->
+                            CustomProfileAuthDialog(
+                                profile = target,
+                                strings = strings,
+                                onDismiss = { customAuthProfileId = null },
+                                onSubmit = { user, pass, savePassword ->
+                                    if (savePassword) {
+                                        vm.saveCustomProfileCredentials(target.id, user, pass) {
+                                            customAuthProfileId = null
+                                            requestConnect(target, OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL)
+                                            currentTab = MainTab.CONNECT
+                                        }
+                                    } else {
+                                        customAuthProfileId = null
+                                        OpenVpnRuntime.setTransientProfileCredentials(target.id, user, pass)
+                                        requestConnect(target, OpenVpnRuntime.CUSTOM_PROFILE_CREDENTIAL)
+                                        currentTab = MainTab.CONNECT
+                                    }
+                                },
+                            )
+                        }
+
+                        NothingCapsuleNavBar(
+                            selected = currentTab,
+                            strings = strings,
+                            onSelect = { currentTab = it },
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
                     }
                 }
             }
 
-            // Global Notification Banner across ALL screens (Onboarding, Home, Servers, Split, Settings)
+            // Global Notification Banner across ALL screens (Home, Servers, Split, Settings)
             AnimatedVisibility(
                 visible = !banner.isNullOrBlank(),
                 enter = fadeIn() + slideInVertically { -it },
@@ -473,7 +478,13 @@ fun QobearApp(vm: QobearViewModel = viewModel()) {
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 val isError = banner?.let {
-                    it.contains("ERROR", true) || it.contains("FAILED", true) || it == "VPN_DENIED" || it == "ACCOUNT_REQUIRED" || it == "NO_INTENT_APP"
+                    it.contains("ERROR", true) ||
+                        it.contains("FAILED", true) ||
+                        it == "VPN_DENIED" ||
+                        it == "ACCOUNT_REQUIRED" ||
+                        it == "PROTON_ACCOUNT_REQUIRED" ||
+                        it == "NO_PROFILES" ||
+                        it == "NO_INTENT_APP"
                 } == true
                 Surface(
                     modifier = Modifier
@@ -517,13 +528,13 @@ fun QobearApp(vm: QobearViewModel = viewModel()) {
 private fun openTelegramChannel(context: Context): Boolean {
     val tgUri = Uri.parse("tg://resolve?domain=Qorvhex_Channel")
     val webUri = Uri.parse("https://t.me/Qorvhex_Channel")
-    return try {
+    val openedTg = runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, tgUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         true
-    } catch (_: ActivityNotFoundException) {
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, webUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            true
-        }.getOrDefault(false)
-    }
+    }.getOrDefault(false)
+    if (openedTg) return true
+    return runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, webUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    }.getOrDefault(false)
 }

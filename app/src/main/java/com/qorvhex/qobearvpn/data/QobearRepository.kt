@@ -5,10 +5,12 @@ import com.qorvhex.qobearvpn.core.ProfileImporter
 import com.qorvhex.qobearvpn.core.ProfileRuntime
 import com.qorvhex.qobearvpn.service.OpenVpnRuntime
 import com.qorvhex.qobearvpn.model.Account
+import com.qorvhex.qobearvpn.model.AccountProvider
 import com.qorvhex.qobearvpn.model.AuthState
 import com.qorvhex.qobearvpn.model.ProbeResult
 import com.qorvhex.qobearvpn.model.Profile
 import com.qorvhex.qobearvpn.model.ProfileImportException
+import com.qorvhex.qobearvpn.model.ProfileProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,9 +24,18 @@ data class QobearCatalog(
     val accounts: List<Account> = emptyList(),
     val profiles: List<Profile> = emptyList(),
     val activeAccountId: String? = null,
+    val activeProtonAccountId: String? = null,
     val selectedProfileId: String? = null,
     val storageError: Boolean = false,
-)
+) {
+    fun activeAccountIdFor(provider: AccountProvider): String? = when (provider) {
+        AccountProvider.TUNNELBEAR -> activeAccountId
+        AccountProvider.PROTON -> activeProtonAccountId
+    }
+
+    fun accountsFor(provider: AccountProvider): List<Account> =
+        accounts.filter { it.provider == provider }
+}
 
 class QobearRepository private constructor(private val context: Context) {
     private val vault = QobearVault(context)
@@ -97,17 +108,21 @@ class QobearRepository private constructor(private val context: Context) {
 
     private fun loadBundledProfiles(): List<Profile> {
         val assetManager = context.assets
-        val names = assetManager.list("profiles").orEmpty()
-            .filter { it.endsWith(".ovpn", ignoreCase = true) }
-            .sorted()
-        return names.mapNotNull { fileName ->
-            runCatching {
-                val text = assetManager.open("profiles/$fileName").bufferedReader().use { it.readText() }
-                ProfileImporter.parse(fileName, text, isCustom = false)
-            }.onFailure { err ->
-                ConnectionLogStore.append("Profiles", "Failed loading bundled $fileName: ${err.message}", isError = true)
-            }.getOrNull()
+        fun loadDir(dir: String, provider: ProfileProvider): List<Profile> {
+            val names = assetManager.list(dir).orEmpty()
+                .filter { it.endsWith(".ovpn", ignoreCase = true) }
+                .sorted()
+            return names.mapNotNull { fileName ->
+                runCatching {
+                    val text = assetManager.open("$dir/$fileName").bufferedReader().use { it.readText() }
+                    ProfileImporter.parse(fileName, text, isCustom = false, provider = provider)
+                }.onFailure { err ->
+                    ConnectionLogStore.append("Profiles", "Failed loading bundled $dir/$fileName: ${err.message}", isError = true)
+                }.getOrNull()
+            }
         }
+        return loadDir("profiles", ProfileProvider.TUNNELBEAR) +
+            loadDir("proton_profiles", ProfileProvider.PROTON)
     }
 
     @Synchronized
@@ -118,7 +133,13 @@ class QobearRepository private constructor(private val context: Context) {
     }
 
     @Synchronized
-    fun saveAccount(id: String?, username: String, password: String): Account {
+    fun saveAccount(
+        id: String?,
+        username: String,
+        password: String,
+        provider: AccountProvider = AccountProvider.TUNNELBEAR,
+        authState: AuthState = AuthState.UNKNOWN,
+    ): Account {
         check(!mutable.value.storageError)
         val trimmedUser = username.trim()
         require(trimmedUser.isNotBlank() && trimmedUser.length <= 320)
@@ -128,23 +149,36 @@ class QobearRepository private constructor(private val context: Context) {
 
         val existing = id?.let { targetId -> mutable.value.accounts.firstOrNull { it.id == targetId } }
         val accountId = existing?.id ?: UUID.randomUUID().toString()
+        val finalProvider = existing?.provider ?: provider
         val credentialRef = UUID.randomUUID().toString()
         vault.write("cred_$credentialRef", password)
 
         val account = Account(
             id = accountId,
             username = trimmedUser,
-            auth = AuthState.UNKNOWN,
+            provider = finalProvider,
+            auth = authState,
             lastConnected = existing?.lastConnected,
             lastError = null,
             credentialRef = credentialRef,
         )
         try {
             val updatedAccounts = mutable.value.accounts.filterNot { it.id == accountId } + account
+            val nextTbActive = if (finalProvider == AccountProvider.TUNNELBEAR) {
+                mutable.value.activeAccountId ?: accountId
+            } else {
+                mutable.value.activeAccountId
+            }
+            val nextProtonActive = if (finalProvider == AccountProvider.PROTON) {
+                mutable.value.activeProtonAccountId ?: accountId
+            } else {
+                mutable.value.activeProtonAccountId
+            }
             save(
                 mutable.value.copy(
                     accounts = updatedAccounts,
-                    activeAccountId = mutable.value.activeAccountId ?: accountId,
+                    activeAccountId = nextTbActive,
+                    activeProtonAccountId = nextProtonActive,
                 )
             )
         } catch (e: Exception) {
@@ -157,16 +191,35 @@ class QobearRepository private constructor(private val context: Context) {
 
     @Synchronized
     fun selectAccount(id: String) {
-        require(mutable.value.accounts.any { it.id == id })
-        save(mutable.value.copy(activeAccountId = id))
+        val target = mutable.value.accounts.firstOrNull { it.id == id }
+            ?: throw IllegalArgumentException("Account not found")
+        when (target.provider) {
+            AccountProvider.TUNNELBEAR -> save(mutable.value.copy(activeAccountId = id))
+            AccountProvider.PROTON -> save(mutable.value.copy(activeProtonAccountId = id))
+        }
     }
 
     @Synchronized
     fun removeAccount(id: String) {
         val target = mutable.value.accounts.firstOrNull { it.id == id } ?: return
         val remaining = mutable.value.accounts.filterNot { it.id == id }
-        val nextActive = if (mutable.value.activeAccountId == id) remaining.firstOrNull()?.id else mutable.value.activeAccountId
-        save(mutable.value.copy(accounts = remaining, activeAccountId = nextActive))
+        val nextTb = if (target.provider == AccountProvider.TUNNELBEAR && mutable.value.activeAccountId == id) {
+            remaining.firstOrNull { it.provider == AccountProvider.TUNNELBEAR }?.id
+        } else {
+            mutable.value.activeAccountId
+        }
+        val nextProton = if (target.provider == AccountProvider.PROTON && mutable.value.activeProtonAccountId == id) {
+            remaining.firstOrNull { it.provider == AccountProvider.PROTON }?.id
+        } else {
+            mutable.value.activeProtonAccountId
+        }
+        save(
+            mutable.value.copy(
+                accounts = remaining,
+                activeAccountId = nextTb,
+                activeProtonAccountId = nextProton,
+            )
+        )
         runCatching { vault.remove("cred_${target.credentialRef}") }
     }
 
@@ -210,7 +263,7 @@ class QobearRepository private constructor(private val context: Context) {
     fun saveProfileCredentials(profileId: String, username: String, password: String) {
         check(!mutable.value.storageError)
         val target = mutable.value.profiles.firstOrNull { it.id == profileId }
-        require(target != null && !ProfileRuntime.isTunnelBear(target))
+        require(target != null && !ProfileRuntime.isTunnelBear(target) && !ProfileRuntime.isProton(target))
         val trimmedUser = username.trim()
         require(trimmedUser.isNotBlank() && trimmedUser.length <= 320)
         require(password.isNotEmpty() && password.length <= 4096)
@@ -295,12 +348,26 @@ class QobearRepository private constructor(private val context: Context) {
 
     @Synchronized
     fun removeCustomProfile(id: String) {
-        val target = mutable.value.profiles.firstOrNull { it.id == id && it.isCustom } ?: return
-        val remaining = mutable.value.profiles.filterNot { it.id == target.id }
-        val nextSelected = if (mutable.value.selectedProfileId == id) remaining.firstOrNull()?.id else mutable.value.selectedProfileId
+        removeCustomProfiles(setOf(id))
+    }
+
+    @Synchronized
+    fun removeCustomProfiles(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val targets = mutable.value.profiles.filter { it.id in ids && it.isCustom }
+        if (targets.isEmpty()) return
+        val targetIds = targets.map { it.id }.toSet()
+        val remaining = mutable.value.profiles.filterNot { it.id in targetIds }
+        val nextSelected = if (mutable.value.selectedProfileId in targetIds) {
+            remaining.firstOrNull()?.id
+        } else {
+            mutable.value.selectedProfileId
+        }
         save(mutable.value.copy(profiles = remaining, selectedProfileId = nextSelected))
-        runCatching { vault.remove(profileCredentialVaultKey(id)) }.onFailure {
-            ConnectionLogStore.append("Vault", "Failed removing custom profile creds: ${it.message}", isError = true)
+        targetIds.forEach { id ->
+            runCatching { vault.remove(profileCredentialVaultKey(id)) }.onFailure {
+                ConnectionLogStore.append("Vault", "Failed removing custom profile creds: ${it.message}", isError = true)
+            }
         }
         if (remaining.none { it.isCustom }) {
             runCatching { vault.remove(VAULT_COMPANIONS) }.onFailure {
@@ -356,11 +423,13 @@ class QobearRepository private constructor(private val context: Context) {
     private fun encode(c: QobearCatalog) = JSONObject().apply {
         put("version", 1)
         put("activeAccount", c.activeAccountId)
+        put("activeProtonAccount", c.activeProtonAccountId)
         put("selectedProfile", c.selectedProfileId)
         put("accounts", JSONArray(c.accounts.map { a ->
             JSONObject().apply {
                 put("id", a.id)
                 put("username", a.username)
+                put("provider", a.provider.id)
                 put("auth", a.auth.name)
                 put("credentialRef", a.credentialRef)
                 put("lastConnected", a.lastConnected)
@@ -373,6 +442,7 @@ class QobearRepository private constructor(private val context: Context) {
                 put("config", p.config)
                 put("favorite", p.favorite)
                 put("isCustom", p.isCustom)
+                put("provider", p.provider.id)
                 p.probe?.let { pr ->
                     put("probe", JSONObject().apply {
                         put("ms", pr.millis)
@@ -392,6 +462,7 @@ class QobearRepository private constructor(private val context: Context) {
             Account(
                 id = a.getString("id"),
                 username = a.getString("username"),
+                provider = AccountProvider.fromId(a.optString("provider", AccountProvider.TUNNELBEAR.id)),
                 auth = runCatching { AuthState.valueOf(a.getString("auth")) }.getOrDefault(AuthState.UNKNOWN),
                 lastConnected = a.longOrNull("lastConnected"),
                 lastError = a.stringOrNull("lastError"),
@@ -400,10 +471,14 @@ class QobearRepository private constructor(private val context: Context) {
         }
         val profiles = j.getJSONArray("profiles").objects().mapNotNull { p ->
             runCatching {
+                val isCustom = p.optBoolean("isCustom", false)
+                val provider = if (isCustom) ProfileProvider.CUSTOM
+                else ProfileProvider.fromId(p.optString("provider", ProfileProvider.TUNNELBEAR.id))
                 val parsed = ProfileImporter.parse(
                     name = p.getString("name"),
                     text = p.getString("config"),
-                    isCustom = p.optBoolean("isCustom", false),
+                    isCustom = isCustom,
+                    provider = provider,
                 )
                 val probeObj = p.optJSONObject("probe")
                 val probe = probeObj?.let { pr ->
@@ -430,6 +505,7 @@ class QobearRepository private constructor(private val context: Context) {
             accounts = accounts,
             profiles = profiles,
             activeAccountId = j.stringOrNull("activeAccount"),
+            activeProtonAccountId = j.stringOrNull("activeProtonAccount"),
             selectedProfileId = j.stringOrNull("selectedProfile"),
         )
     }

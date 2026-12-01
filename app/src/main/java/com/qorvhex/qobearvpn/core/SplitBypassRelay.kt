@@ -22,13 +22,34 @@ import kotlin.concurrent.thread
  * Local loopback TCP relay that disrupts DPI record-boundary matching on OpenVPN-over-TCP.
  */
 class SplitBypassRelay(
-    private val service: VpnService,
-    private val hosts: List<String>,
-    private val port: Int,
+    private val endpoints: List<Pair<String, Int>>,
     private val profile: RelayProfile,
+    private val protectSocket: (Socket) -> Boolean,
 ) {
+    constructor(
+        service: VpnService,
+        hosts: List<String>,
+        port: Int,
+        profile: RelayProfile,
+    ) : this(
+        endpoints = hosts.map { it to port },
+        profile = profile,
+        protectSocket = { socket -> service.protect(socket) },
+    )
+
+    constructor(
+        hosts: List<String>,
+        port: Int,
+        profile: RelayProfile,
+        protectSocket: (Socket) -> Boolean,
+    ) : this(
+        endpoints = hosts.map { it to port },
+        profile = profile,
+        protectSocket = protectSocket,
+    )
+
     init {
-        require(hosts.isNotEmpty())
+        require(endpoints.isNotEmpty())
     }
 
     private val indexLock = Any()
@@ -89,10 +110,10 @@ class SplitBypassRelay(
         var upstream: Socket? = null
         try {
             client.tcpNoDelay = true
-            val (host, up) = connectUpstream()
+            val (host, upPort, up) = connectUpstream()
             upstream = up
             val t0 = System.currentTimeMillis()
-            ConnectionLogStore.append(TAG, "Relay connected -> $host:$port")
+            ConnectionLogStore.append(TAG, "Relay connected -> $host:$upPort")
 
             val clamped = clampWindow(up, profile.clampWindow)
             val trace = Trace()
@@ -138,23 +159,24 @@ class SplitBypassRelay(
         }
     }
 
-    private fun connectUpstream(): Pair<String, Socket> {
+    private fun connectUpstream(): Triple<String, Int, Socket> {
         var lastError: Exception? = null
         val start = synchronized(indexLock) { nextIndex }
-        for (i in hosts.indices) {
+        for (i in endpoints.indices) {
             if (closed) break
-            val idx = (start + i) % hosts.size
+            val idx = (start + i) % endpoints.size
+            val (host, epPort) = endpoints[idx]
             val socket = Socket()
             if (!registerSocket(socket)) throw IOException("Relay closed")
             try {
                 socket.tcpNoDelay = true
-                if (!service.protect(socket)) {
+                if (!protectSocket(socket)) {
                     throw IOException("VpnService.protect failed for relay upstream")
                 }
-                val timeout = if (hosts.size > 1) FAILOVER_CONNECT_MS else CONNECT_MS
-                socket.connect(InetSocketAddress(InetAddress.getByName(hosts[idx]), port), timeout)
+                val timeout = if (endpoints.size > 1) FAILOVER_CONNECT_MS else CONNECT_MS
+                socket.connect(InetSocketAddress(InetAddress.getByName(host), epPort), timeout)
                 synchronized(indexLock) { nextIndex = idx }
-                return hosts[idx] to socket
+                return Triple(host, epPort, socket)
             } catch (e: IOException) {
                 lastError = e
                 releaseSocket(socket)
@@ -165,9 +187,10 @@ class SplitBypassRelay(
 
     private fun skipHost(host: String) {
         synchronized(indexLock) {
-            if (hosts.size > 1 && hosts[nextIndex] == host) {
-                nextIndex = (nextIndex + 1) % hosts.size
-                ConnectionLogStore.append(TAG, "No handshake reply from $host, rotating to ${hosts[nextIndex]}")
+            if (endpoints.size > 1 && endpoints[nextIndex].first == host) {
+                nextIndex = (nextIndex + 1) % endpoints.size
+                val nextEp = endpoints[nextIndex]
+                ConnectionLogStore.append(TAG, "No handshake reply from $host, rotating to ${nextEp.first}:${nextEp.second}")
             }
         }
     }

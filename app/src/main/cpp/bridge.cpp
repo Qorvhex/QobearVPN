@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -136,6 +137,26 @@ public:
     jobject callback = nullptr;
     jclass cls = nullptr;
     std::atomic<bool> cancelled{false};
+    bool probeMode = false;
+    bool verifyMode = false;
+    bool isTcpProbe = false;
+    std::atomic<bool> timerStarted{false};
+    std::chrono::steady_clock::time_point connectStartedAt{};
+    std::atomic<long long> measuredRttMs{-1};
+    std::atomic<bool> handshakeOk{false};
+    std::atomic<bool> authVerified{false};
+    std::atomic<bool> authRejected{false};
+    std::atomic<bool> tcpConnected{false};
+    std::string failureEvent;
+
+    void markRttIfUnset() {
+        if (!timerStarted.load()) return;
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - connectStartedAt
+        ).count();
+        long long expected = -1;
+        measuredRttMs.compare_exchange_strong(expected, std::max<long long>(1LL, elapsed));
+    }
 
     bool call(const char* name, const std::string& value, int number = 0) {
         if (!callback || !env || !cls) return false;
@@ -199,7 +220,17 @@ public:
         if (env->ExceptionCheck()) env->ExceptionClear();
     }
 
-    bool tun_builder_new() override { return call("configureTun", "new"); }
+    bool tun_builder_new() override {
+        if (probeMode || verifyMode) {
+            markRttIfUnset();
+            handshakeOk = true;
+            authVerified = true;
+            cancelled = true;
+            stop();
+            return false;
+        }
+        return call("configureTun", "new");
+    }
 
     bool tun_builder_add_address(const std::string& address, int prefix, const std::string&, bool, bool) override {
         return call("addAddress", address, prefix);
@@ -223,7 +254,7 @@ public:
         for (const auto& [priority, server] : dns.servers) {
             (void)priority;
             for (const auto& addr : server.addresses) {
-                if (addr.port && addr.port != 53) return false;
+                if (addr.port && addr.port != 53) continue;
                 if (!call("addDns", addr.address)) return false;
             }
         }
@@ -249,18 +280,52 @@ public:
     }
 
     bool socket_protect(openvpn_io::detail::socket_type fd, std::string, bool) override {
+        if (!callback || !env || !cls) return false;
         return call("configureTun", "protect", static_cast<int>(fd));
     }
 
     bool pause_on_connection_timeout() override { return false; }
 
-    void event(const api::Event& event) override {
-        sendEvent(event.name, event.error || event.fatal);
+    void event(const api::Event& ev) override {
+        if (probeMode || verifyMode) {
+            if (ev.name == "WAIT" || ev.name == "CONNECTING") {
+                if (!timerStarted.exchange(true)) {
+                    connectStartedAt = std::chrono::steady_clock::now();
+                }
+                if (ev.name == "WAIT" && isTcpProbe) {
+                    tcpConnected = true;
+                }
+            } else if (ev.name == "GET_CONFIG" || ev.name == "ASSIGN_IP" || ev.name == "CONNECTED") {
+                markRttIfUnset();
+                handshakeOk = true;
+                authVerified = true;
+                cancelled = true;
+                stop();
+            } else if (ev.name == "AUTH_FAILED") {
+                markRttIfUnset();
+                handshakeOk = true;
+                authRejected = true;
+                cancelled = true;
+                stop();
+            } else if (ev.name == "CERT_VERIFY_FAIL" ||
+                       ev.name == "TLS_VERSION_MIN" ||
+                       ev.name == "CONNECTION_TIMEOUT" ||
+                       ev.name == "NETWORK_UNREACHABLE" ||
+                       ev.name == "TRANSPORT_ERROR" ||
+                       ev.fatal) {
+                if (failureEvent.empty()) failureEvent = ev.name;
+                cancelled = true;
+                stop();
+            }
+            return;
+        }
+        sendEvent(ev.name, ev.error || ev.fatal);
     }
 
     void acc_event(const api::AppCustomControlMessageEvent&) override {}
 
     void log(const api::LogInfo& info) override {
+        if (probeMode || verifyMode) return;
         std::string line = info.text;
         while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
         if (line.empty() || line.size() > 400 || contains_sensitive_token(line)) return;
@@ -280,6 +345,7 @@ public:
             stop();
             return;
         }
+        if (probeMode || verifyMode) return;
         if (!callback || !env || !cls) return;
         jmethodID mid = env->GetMethodID(cls, "onCoreTraffic", "(JJ)V");
         if (!mid) {
@@ -321,7 +387,12 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(evaluate)(JNIEnv* env, jobject, 
         Client client;
         auto result = client.eval_config(qobear::make_openvpn_config(jstring_to_utf8(env, text)));
         return utf8_to_jstring(env, result.error ? "PROFILE_UNSUPPORTED" : "");
+    } catch (const std::exception& e) {
+        __android_log_print(ANDROID_LOG_ERROR, "QobearOpenVPN", "evaluate failed: %s", e.what());
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        return utf8_to_jstring(env, "PROFILE_INVALID");
     } catch (...) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
         return utf8_to_jstring(env, "PROFILE_INVALID");
     }
 }
@@ -355,10 +426,20 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(run)(
     jstring user, jstring password, jobject callback) {
     auto client = find(id);
     if (!client) return utf8_to_jstring(env, "CORE_UNAVAILABLE");
+    if (!callback) return utf8_to_jstring(env, "CORE_ERROR");
 
+    client->probeMode = false;
+    client->verifyMode = false;
+    client->cancelled = false;
     client->env = env;
     client->callback = callback;
     client->cls = env->GetObjectClass(callback);
+    if (!client->cls) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        client->callback = nullptr;
+        client->env = nullptr;
+        return utf8_to_jstring(env, "CORE_ERROR");
+    }
 
     std::string error;
     try {
@@ -380,7 +461,12 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(run)(
                 }
             }
         }
+    } catch (const std::exception& e) {
+        __android_log_print(ANDROID_LOG_ERROR, "QobearOpenVPN", "run exception: %s", e.what());
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        error = "CORE_ERROR";
     } catch (...) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
         error = "CORE_ERROR";
     }
 
@@ -389,4 +475,129 @@ extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(run)(
     client->callback = nullptr;
     client->env = nullptr;
     return utf8_to_jstring(env, error);
+}
+
+extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(probeHandshake)(
+    JNIEnv* env, jobject, jlong id, jstring text, jint timeoutSec, jobject callback) {
+    auto client = find(id);
+    if (!client) return utf8_to_jstring(env, "CORE_UNAVAILABLE");
+
+    client->probeMode = true;
+    client->verifyMode = false;
+    client->cancelled = false;
+    client->env = callback ? env : nullptr;
+    client->callback = callback;
+    client->cls = callback ? env->GetObjectClass(callback) : nullptr;
+
+    std::string outcome;
+    try {
+        const std::string rawCfg = jstring_to_utf8(env, text);
+        client->isTcpProbe = rawCfg.find("tcp") != std::string::npos;
+        auto config = qobear::make_openvpn_config(rawCfg);
+        config.connTimeout = std::max(2, std::min(15, static_cast<int>(timeoutSec)));
+        config.retryOnAuthFailed = false;
+        auto evaluation = client->eval_config(config);
+        if (evaluation.error) {
+            outcome = "PROFILE_UNSUPPORTED";
+        } else if (!client->cancelled) {
+            api::ProvideCreds creds;
+            creds.username = "probe";
+            creds.password = "probe";
+            client->provide_creds(creds);
+            if (!client->timerStarted.exchange(true)) {
+                client->connectStartedAt = std::chrono::steady_clock::now();
+            }
+            client->connect();
+            if (client->handshakeOk.load()) {
+                long long rtt = client->measuredRttMs.load();
+                if (rtt < 1) rtt = 1;
+                outcome = "OK:" + std::to_string(rtt);
+            } else if (client->failureEvent == "CERT_VERIFY_FAIL" || client->failureEvent == "TLS_VERSION_MIN") {
+                outcome = client->failureEvent;
+            } else if (client->tcpConnected.load()) {
+                outcome = "TLS_BLOCKED";
+            } else {
+                outcome = "NO_RESPONSE";
+            }
+        } else {
+            outcome = "CANCELLED";
+        }
+    } catch (const std::exception& e) {
+        __android_log_print(ANDROID_LOG_ERROR, "QobearOpenVPN", "probeHandshake exception: %s", e.what());
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        outcome = "NO_RESPONSE";
+    } catch (...) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        outcome = "NO_RESPONSE";
+    }
+
+    if (client->cls) env->DeleteLocalRef(client->cls);
+    client->cls = nullptr;
+    client->callback = nullptr;
+    client->env = nullptr;
+    return utf8_to_jstring(env, outcome);
+}
+
+extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(verifyCredentials)(
+    JNIEnv* env, jobject, jlong id, jstring text,
+    jstring user, jstring password, jint timeoutSec, jobject callback) {
+    auto client = find(id);
+    if (!client) return utf8_to_jstring(env, "NETWORK_ERROR:CORE_UNAVAILABLE");
+
+    client->probeMode = false;
+    client->verifyMode = true;
+    client->cancelled = false;
+    client->isTcpProbe = false;
+    client->env = callback ? env : nullptr;
+    client->callback = callback;
+    client->cls = callback ? env->GetObjectClass(callback) : nullptr;
+
+    std::string outcome;
+    try {
+        auto config = qobear::make_openvpn_config(jstring_to_utf8(env, text));
+        config.connTimeout = std::max(4, std::min(20, static_cast<int>(timeoutSec)));
+        config.retryOnAuthFailed = false;
+        auto evaluation = client->eval_config(config);
+        if (evaluation.error) {
+            outcome = "NETWORK_ERROR:PROFILE_UNSUPPORTED";
+        } else if (!client->cancelled) {
+            api::ProvideCreds creds;
+            creds.username = jstring_to_utf8(env, user);
+            creds.password = jstring_to_utf8(env, password);
+            auto status = client->provide_creds(creds);
+            if (status.error) {
+                outcome = "NETWORK_ERROR:CREDENTIALS_REJECTED";
+            } else if (!client->cancelled) {
+                if (!client->timerStarted.exchange(true)) {
+                    client->connectStartedAt = std::chrono::steady_clock::now();
+                }
+                client->connect();
+                if (client->authVerified.load()) {
+                    outcome = "VERIFIED";
+                } else if (client->authRejected.load()) {
+                    outcome = "AUTH_FAILED";
+                } else {
+                    const std::string& reason = client->failureEvent.empty() ? std::string("TIMEOUT") : client->failureEvent;
+                    outcome = "NETWORK_ERROR:" + reason;
+                }
+            } else {
+                outcome = "NETWORK_ERROR:CANCELLED";
+            }
+        } else {
+            outcome = "NETWORK_ERROR:CANCELLED";
+        }
+    } catch (const std::exception& e) {
+        __android_log_print(ANDROID_LOG_ERROR, "QobearOpenVPN", "verifyCredentials exception: %s", e.what());
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        outcome = "NETWORK_ERROR:CORE_ERROR";
+    } catch (...) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        outcome = "NETWORK_ERROR:CORE_ERROR";
+    }
+
+    if (client->cls) env->DeleteLocalRef(client->cls);
+    client->cls = nullptr;
+    client->callback = nullptr;
+    client->env = nullptr;
+    return utf8_to_jstring(env, outcome);
 }

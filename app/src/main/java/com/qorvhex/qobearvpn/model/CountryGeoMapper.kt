@@ -83,11 +83,28 @@ object CountryGeoMapper {
         return String(Character.toChars(first)) + String(Character.toChars(second))
     }
 
+    private val PROTON_NAME_REGEX = Regex("^([a-z]{2})-free-(\\d+)(?:\\.protonvpn\\.(?:tcp|udp))?$", RegexOption.IGNORE_CASE)
+
     fun resolve(profile: Profile): CountryPlace {
+        val protonMatch = PROTON_NAME_REGEX.matchEntire(profile.name.trim())
+        if (protonMatch != null) {
+            val rawIso = protonMatch.groupValues[1].uppercase(Locale.ROOT)
+            val iso = if (rawIso == "UK") "GB" else rawIso
+            val nodeNum = protonMatch.groupValues[2]
+            val entry = ENTRIES[iso]
+            return if (entry != null) {
+                CountryPlace(entry.iso, flagFromIso(entry.iso), "${entry.fa} · #$nodeNum", "${entry.en} · #$nodeNum")
+            } else {
+                val localeEn = Locale("", iso).getDisplayCountry(Locale.ENGLISH).ifBlank { iso }
+                val localeFa = Locale("", iso).getDisplayCountry(Locale("fa")).ifBlank { localeEn }
+                CountryPlace(iso, flagFromIso(iso), "$localeFa · #$nodeNum", "$localeEn · #$nodeNum")
+            }
+        }
+
         val host = profile.remotes.firstOrNull()?.host?.lowercase(Locale.ROOT).orEmpty()
         val hostPrefix = host.substringBefore('.')
         val isoFromHost = HOST_ALIASES[hostPrefix]
-            ?: hostPrefix.takeIf { it.length == 2 }?.uppercase(Locale.ROOT)
+            ?: hostPrefix.takeIf { it.length == 2 && it.all { ch -> ch in 'a'..'z' } }?.uppercase(Locale.ROOT)
 
         val cleanedName = profile.name
             .replace(Regex("(?i)^tunnelbear[-_\\s]*"), "")

@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qorvhex.qobearvpn.data.AppSettings
 import com.qorvhex.qobearvpn.data.QobearCatalog
+import com.qorvhex.qobearvpn.model.ConnectionMode
 import com.qorvhex.qobearvpn.model.ConnectionPhase
 import com.qorvhex.qobearvpn.model.CountryGeoMapper
 import com.qorvhex.qobearvpn.model.OpenVpnConnection
@@ -72,7 +72,6 @@ fun HomeScreen(
     strings: QobearStrings,
     onDismissError: () -> Unit,
     onDialClick: () -> Unit,
-    onAutoBestClick: () -> Unit,
     onOpenServers: () -> Unit,
     onPingSelected: (Profile) -> Unit,
     onOpenTelegram: () -> Unit,
@@ -155,7 +154,8 @@ fun HomeScreen(
                         .clickable {
                             when (connection.error) {
                                 "CUSTOM_AUTH_FAILED" -> onRetryCustomAuth(connection.profileId)
-                                "AUTH_FAILED", "ACCOUNT_REQUIRED" -> onOpenAccountSettings()
+                                "AUTH_FAILED", "ACCOUNT_REQUIRED", "PROTON_AUTH_FAILED", "PROTON_ACCOUNT_REQUIRED" ->
+                                    onOpenAccountSettings()
                                 else -> onDismissError()
                             }
                         },
@@ -238,7 +238,9 @@ fun HomeScreen(
             )
         }
 
-        // Active Server Card + Auto-Best Quick Switcher
+        // Active Server Card (supports Fastest Server Auto selection)
+        val showingAutoLabel = settings.autoFastestSelected
+        val isAutoProbing = showingAutoLabel && probingIds.isNotEmpty() && probeTotal > 0
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -246,121 +248,99 @@ fun HomeScreen(
                 .clickable(onClick = onOpenServers),
             color = palette.surfaceCard,
             shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.dp, palette.borderHairline),
-        ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(text = place?.flag ?: "🌐", fontSize = 28.sp)
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = strings.activeServer,
-                        color = palette.textSecondary,
-                        fontSize = 11.sp,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = place?.localizedName(strings.fa) ?: (selectedProfile?.name ?: "QobearVPN"),
-                        color = palette.textPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                val pingMs = selectedProfile?.probe?.millis
-                val isSelectedProbing = selectedProfile != null && selectedProfile.id in probingIds
-                if (selectedProfile != null) {
-                    Surface(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(enabled = !isSelectedProbing) {
-                                onPingSelected(selectedProfile)
-                            },
-                        color = palette.surfaceElevated,
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isSelectedProbing) palette.nothingRed else palette.borderHairline,
-                        ),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (isSelectedProbing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = palette.nothingRed,
-                                )
-                            } else {
-                                Text(
-                                    text = if (pingMs != null) "${pingMs}ms" else strings.tapToPing,
-                                    style = TextStyle(
-                                        fontFamily = if (pingMs != null) SpaceMonoFamily else com.qorvhex.qobearvpn.ui.theme.VazirmatnFamily,
-                                        fontSize = 12.sp,
-                                        color = if (pingMs != null) {
-                                            pingColor(pingMs, palette.statusConnected, palette.statusWarning, palette.nothingRed)
-                                        } else {
-                                            palette.textSecondary
-                                        },
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                }
-
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = strings.changeServer,
-                    tint = palette.textSecondary,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(10.dp))
-
-        // Quick Auto-Best Fastest Server Pill Button (with live sweep progress when active)
-        val isAutoProbing = probingIds.isNotEmpty()
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .clickable(onClick = onAutoBestClick),
-            color = palette.surfaceElevated,
-            shape = RoundedCornerShape(18.dp),
             border = BorderStroke(1.dp, if (isAutoProbing) palette.nothingRed else palette.borderHairline),
         ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = palette.nothingRed,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = if (isAutoProbing) strings.probingNow else strings.autoFastest,
-                        color = palette.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
+                        text = if (showingAutoLabel && !connection.active) "⚡" else (place?.flag ?: "🌐"),
+                        fontSize = 28.sp,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (showingAutoLabel && !connection.active) {
+                                strings.autoConnectCardTitle
+                            } else {
+                                strings.activeServer
+                            },
+                            color = palette.textSecondary,
+                            fontSize = 11.sp,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        val serverHeadline = when {
+                            isAutoProbing -> strings.probingNow
+                            showingAutoLabel && connection.active && place != null ->
+                                "${place.localizedName(strings.fa)} · ${strings.autoConnectCardTitle}"
+                            showingAutoLabel -> strings.autoConnectCardTitle
+                            else -> place?.localizedName(strings.fa) ?: (selectedProfile?.name ?: "QobearVPN")
+                        }
+                        Text(
+                            text = serverHeadline,
+                            color = palette.textPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    val pingMs = selectedProfile?.probe?.millis
+                    val isSelectedProbing = selectedProfile != null && selectedProfile.id in probingIds
+                    if (selectedProfile != null && (!showingAutoLabel || connection.active)) {
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(enabled = !isSelectedProbing) {
+                                    onPingSelected(selectedProfile)
+                                },
+                            color = palette.surfaceElevated,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelectedProbing) palette.nothingRed else palette.borderHairline,
+                            ),
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isSelectedProbing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = palette.nothingRed,
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (pingMs != null) "${pingMs}ms" else strings.tapToPing,
+                                        style = TextStyle(
+                                            fontFamily = if (pingMs != null) SpaceMonoFamily else com.qorvhex.qobearvpn.ui.theme.VazirmatnFamily,
+                                            fontSize = 12.sp,
+                                            color = if (pingMs != null) {
+                                                pingColor(pingMs, palette.statusConnected, palette.statusWarning, palette.nothingRed)
+                                            } else {
+                                                palette.textSecondary
+                                            },
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
+
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = strings.changeServer,
+                        tint = palette.textSecondary,
                     )
                 }
+
                 if (isAutoProbing && probeTotal > 0) {
                     val done = (probeTotal - probingIds.size).coerceIn(0, probeTotal)
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     LinearProgressIndicator(
                         progress = { done.toFloat() / probeTotal },
                         modifier = Modifier
@@ -368,7 +348,47 @@ fun HomeScreen(
                             .height(3.dp)
                             .clip(RoundedCornerShape(999.dp)),
                         color = palette.nothingRed,
-                        trackColor = palette.surfaceCard,
+                        trackColor = palette.surfaceElevated,
+                    )
+                }
+            }
+        }
+
+        if (settings.connectionMode == ConnectionMode.PROXY) {
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = palette.surfaceElevated,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (connection.phase == ConnectionPhase.CONNECTED) palette.statusConnected.copy(alpha = 0.7f)
+                    else palette.borderHairline,
+                ),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = strings.proxyActiveBadge,
+                        color = palette.textSecondary,
+                        fontSize = 11.sp,
+                    )
+                    Text(
+                        text = "SOCKS5 / HTTP · 127.0.0.1:${settings.proxyPort}",
+                        style = TextStyle(
+                            fontFamily = SpaceMonoFamily,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (connection.phase == ConnectionPhase.CONNECTED) {
+                                palette.statusConnected
+                            } else {
+                                palette.textPrimary
+                            },
+                            fontFeatureSettings = "tnum",
+                        ),
                     )
                 }
             }

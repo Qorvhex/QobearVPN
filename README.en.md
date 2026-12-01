@@ -3,7 +3,7 @@
 # QobearVPN
 
 <p align="center">
-  <strong>Android OpenVPN 3 client with native DPI bypass, regional split routing, TunnelBear support, and custom profile management</strong>
+  <strong>Android OpenVPN 3 client with native DPI bypass, mixed SOCKS5/HTTP proxy mode, AdBlock, TunnelBear, Proton VPN, and custom profile management</strong>
 </p>
 
 <p align="center">
@@ -15,25 +15,25 @@
 ---
 
 > [!TIP]
-> **Need a TunnelBear Account?**
-> 📘 [TunnelBear 100GB/mo Account Guide](#)
-> You can also skip TunnelBear sign-in during onboarding and import your own `.ovpn` or `.zip` custom profiles directly.
+> **Need a TunnelBear or Proton VPN Account?**
+> The app launches directly to the main Connect screen without an onboarding wall. Inside **Settings**, both **TunnelBear** and **Proton VPN** account dialogs include live credential verification and step-by-step setup guides.
 
 ---
 
 ## Features
 
-### 🚀 Native OpenVPN 3 Core & Anti-Censorship
+### 🚀 Native OpenVPN 3 Core, Proxy Mode & Anti-Censorship
 - **Full OpenVPN 3 Engine (`libovpn3.so`)**: Native C++ core integrated with Android `VpnService` via JNI for responsive, low-overhead tunneling.
+- **Mixed Local Proxy Mode (`SOCKS5 + HTTP`)**: Switch between **VPN** and **Proxy** mode in Settings (default `127.0.0.1:10808`, customizable port) serving simultaneous SOCKS5 and HTTP/HTTPS CONNECT on one port.
+- **AdBlock Filtering**: Optional toggle enforcing AdGuard DNS in VPN mode and domain/subdomain filtering inside the local proxy.
 - **Split-Bypass Local TCP Relay (DPI Bypass)**: Optional client-side TCP segmentation and TLS ClientHello timing relay (`SplitBypassRelay`) designed to circumvent strict deep-packet inspection (configurable in Settings).
-- **DNS & IPv6 Leak Protection**: Custom resolver selection (`Cloudflare`, `Quad9`, `AdGuard`, server-pushed DNS, or custom IPv4) and IPv6 capture while the VPN tunnel is active.
+- **DNS & IPv6 Leak Protection**: Custom resolver selection (`Cloudflare`, `Quad9`, `AdGuard`, server-pushed DNS, or custom IPv4) and IPv6 capture while active.
 
-### 🌍 Server Discovery, Real TLS Probing & Custom Profiles
-- **47 Pre-Bundled TunnelBear Profiles**: Pre-packaged profiles ready out of the box (`TCP 7011`, `AES-256-CBC`, `TLSv1.2+`).
-- **Batch `.ovpn` & `.zip` Archive Import**: Import multiple `.ovpn` configs or bundled `.zip` archives with strict X.509 CA validation, weak cipher rejection (`none`, `rc4`, `des`, `bf`, `md5`/`sha1`), and companion certificate support.
-- **Interactive Custom Profile Authentication**: Non-TunnelBear profiles requiring `auth-user-pass` prompt through a clean dialog with an optional **Save credentials** toggle stored securely in `AndroidKeyStore`.
-- **Smart Filters & Management**: Filter servers by **All**, **Favorites**, **Reachable**, or **Custom**; delete imported custom profiles; run single-node one-tap pings from the Home screen; or batch-probe reachable latencies via real TLS handshakes.
-- **Auto-Connect Best Server**: Automatically probes and selects the lowest-latency reachable server when needed.
+### 🌍 Server Discovery, Fake-Ping Detection & Custom Profiles
+- **47 TunnelBear + 118 Proton VPN Free (TCP) Profiles**: Pre-packaged out of the box with strict per-provider credential isolation.
+- **Fake-Ping Detection**: Eliminates spoofed TCP SYN-ACK / TLS-Alert pings by requiring full TLS / `tls-crypt` OpenVPN control-channel handshakes; fake-ping nodes are marked unreachable.
+- **Batch `.ovpn` / `.zip` Import & Batch Delete**: Multi-file / `.zip` import with X.509 validation, weak cipher rejection, plus multi-select batch deletion for custom servers.
+- **Remembered Category Filters & Selectable Fastest Server**: Filter by **All**, **Favorites**, **TunnelBear**, **Proton**, or **Custom** (persisted across visits), sort/filter by **Reachable** and **Fastest**, and select **Fastest Server (Auto)** to probe fresh latencies on every connect.
 
 ### 🔀 Geo-Bypass & Per-App Split Tunneling
 - **Regional Route Exclusions**: Direct domestic routing for **Iran (IR)**, **China (CN)**, and **Russia (RU)** (1,200 verified IPv4 CIDRs per region) alongside **100% Global Tunnel** mode.
@@ -50,9 +50,9 @@
 
 ## Quick Start
 
-1. **Pick Routing Mode**: Choose a Geo-Bypass region (Iran, China, Russia, or Global) during onboarding.
-2. **Sign In or Skip**: Enter a TunnelBear account, or tap **Skip & Enter** to jump straight into custom `.ovpn` servers.
-3. **Connect & Monitor**: Tap the dial on the Home screen, verify live exit IP and bandwidth speeds, or re-ping the active node with a single tap.
+1. **Add Credentials or Import Profiles**: Enter TunnelBear or Proton VPN OpenVPN credentials in Settings (verified live against servers, with step-by-step guides) or import custom `.ovpn` / `.zip` configs in Servers.
+2. **Choose VPN or Proxy Mode**: Select system-wide **VPN** or local **Proxy (`127.0.0.1:10808` SOCKS5 + HTTP)** and optionally toggle **AdBlock** in Settings.
+3. **Connect & Monitor**: Tap the dial on the Home screen, verify live exit IP and speeds, or choose **Fastest Server (Auto)** from the Servers list.
 
 ---
 

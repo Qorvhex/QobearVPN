@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -48,6 +49,7 @@ fun LogsScreen(
     logs: List<LogEntry>,
     strings: QobearStrings,
     onCopied: () -> Unit,
+    onClear: () -> Unit,
     onBack: () -> Unit,
 ) {
     val palette = LocalNothingPalette.current
@@ -82,26 +84,46 @@ fun LogsScreen(
                 )
             }
 
-            Surface(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable {
-                        val text = logs.joinToString("\n") { "[${it.timestamp}] ${it.tag}: ${it.message}" }
-                        clipboard.setText(AnnotatedString(text))
-                        onCopied()
-                    },
-                color = palette.surfaceCard,
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, palette.borderHairline),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ContentCopy,
-                    contentDescription = "Copy",
-                    tint = palette.textPrimary,
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
                     modifier = Modifier
-                        .padding(9.dp)
-                        .size(18.dp),
-                )
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onClear),
+                    color = palette.surfaceCard,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, palette.borderHairline),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteSweep,
+                        contentDescription = strings.clearLogs,
+                        tint = palette.textSecondary,
+                        modifier = Modifier
+                            .padding(9.dp)
+                            .size(18.dp),
+                    )
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(enabled = logs.isNotEmpty()) {
+                            val text = logs.joinToString("\n") { "[${it.timestamp}] ${it.tag}: ${it.message}" }
+                            clipboard.setText(AnnotatedString(text))
+                            onCopied()
+                        },
+                    color = if (logs.isNotEmpty()) palette.surfaceCard else palette.disabledSurface,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, palette.borderHairline),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = "Copy",
+                        tint = if (logs.isNotEmpty()) palette.textPrimary else palette.disabledText,
+                        modifier = Modifier
+                            .padding(9.dp)
+                            .size(18.dp),
+                    )
+                }
             }
         }
 
@@ -112,7 +134,7 @@ fun LogsScreen(
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            items(logs) { entry ->
+            items(logs, key = { it.id }) { entry ->
                 Surface(
                     color = palette.surfaceCard,
                     shape = RoundedCornerShape(12.dp),

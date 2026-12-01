@@ -88,4 +88,34 @@ class CountryGeoMapperTest {
         assertTrue(usWest.nameFa.contains("غرب"))
         assertTrue(usWest.nameEn.contains("West"))
     }
+
+    @Test
+    fun resolvesProtonVpnNodeNamesWithCountryFlagsAndNodeNumbers() {
+        val ca = CountryGeoMapper.resolve(
+            Profile(
+                id = "ca13",
+                name = "ca-free-13.protonvpn.tcp",
+                config = "",
+                remotes = listOf(Remote("79.127.254.65", 443, "tcp")),
+                provider = ProfileProvider.PROTON,
+            )
+        )
+        assertEquals("CA", ca.isoCode)
+        assertEquals(CountryGeoMapper.flagFromIso("CA"), ca.flag)
+        assertTrue(ca.nameEn.contains("Canada") && ca.nameEn.contains("#13"))
+        assertTrue(ca.nameFa.contains("کانادا") && ca.nameFa.contains("#13"))
+
+        val nl = CountryGeoMapper.resolve(
+            Profile(
+                id = "nl133",
+                name = "nl-free-133.protonvpn.tcp",
+                config = "",
+                remotes = listOf(Remote("185.107.56.10", 443, "tcp")),
+                provider = ProfileProvider.PROTON,
+            )
+        )
+        assertEquals("NL", nl.isoCode)
+        assertEquals(CountryGeoMapper.flagFromIso("NL"), nl.flag)
+        assertTrue(nl.nameEn.contains("#133"))
+    }
 }

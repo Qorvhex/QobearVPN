@@ -2,9 +2,31 @@ package com.qorvhex.qobearvpn.model
 
 enum class AuthState { UNKNOWN, ACCEPTED, FAILED }
 
+enum class AccountProvider(val id: String) {
+    TUNNELBEAR("tunnelbear"),
+    PROTON("proton");
+
+    companion object {
+        fun fromId(id: String?): AccountProvider =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: TUNNELBEAR
+    }
+}
+
+enum class ProfileProvider(val id: String) {
+    TUNNELBEAR("tunnelbear"),
+    PROTON("proton"),
+    CUSTOM("custom");
+
+    companion object {
+        fun fromId(id: String?): ProfileProvider =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: CUSTOM
+    }
+}
+
 data class Account(
     val id: String,
     val username: String,
+    val provider: AccountProvider = AccountProvider.TUNNELBEAR,
     val auth: AuthState = AuthState.UNKNOWN,
     val lastConnected: Long? = null,
     val lastError: String? = null,
@@ -28,6 +50,7 @@ data class Profile(
     val name: String,
     val config: String,
     val remotes: List<Remote>,
+    val provider: ProfileProvider = ProfileProvider.CUSTOM,
     val authenticatedControl: Boolean = false,
     val favorite: Boolean = false,
     val isCustom: Boolean = false,
@@ -71,6 +94,8 @@ data class OpenVpnConnection(
     val profileId: String? = null,
     val accountId: String? = null,
     val bypassRegion: BypassRegion = BypassRegion.IRAN,
+    val connectionMode: ConnectionMode = ConnectionMode.VPN,
+    val proxyPort: Int = 10808,
     val connectedAt: Long? = null,
     val received: Long = 0,
     val sent: Long = 0,

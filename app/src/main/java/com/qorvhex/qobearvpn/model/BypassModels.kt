@@ -123,3 +123,26 @@ enum class AppLanguage(val id: String) {
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: FA
     }
 }
+
+enum class ConnectionMode(val id: String) {
+    VPN("vpn"),
+    PROXY("proxy");
+
+    companion object {
+        fun fromId(id: String?): ConnectionMode =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: VPN
+    }
+}
+
+enum class ServerFilter(val id: String) {
+    ALL("all"),
+    FAVORITES("favorites"),
+    TUNNELBEAR("tunnelbear"),
+    PROTON("proton"),
+    CUSTOM("custom");
+
+    companion object {
+        fun fromId(id: String?): ServerFilter =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: ALL
+    }
+}

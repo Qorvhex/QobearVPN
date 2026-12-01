@@ -1,14 +1,28 @@
 package com.qorvhex.qobearvpn.core
 
 import com.qorvhex.qobearvpn.model.Profile
+import com.qorvhex.qobearvpn.model.ProfileProvider
 
 object ProfileRuntime {
     const val TUNNELBEAR_TCP_PORT = 7011
+    const val FASTEST_SERVER_ID = "__auto_fastest__"
 
     fun isTunnelBear(profile: Profile): Boolean =
         !profile.isCustom &&
             profile.remotes.isNotEmpty() &&
             profile.remotes.all { it.host.endsWith(".lazerpenguin.com", ignoreCase = true) }
+
+    fun isProton(profile: Profile): Boolean =
+        !profile.isCustom &&
+            profile.provider == ProfileProvider.PROTON &&
+            profile.remotes.isNotEmpty()
+
+    fun providerOf(profile: Profile): ProfileProvider = when {
+        profile.isCustom -> ProfileProvider.CUSTOM
+        isTunnelBear(profile) -> ProfileProvider.TUNNELBEAR
+        isProton(profile) -> ProfileProvider.PROTON
+        else -> ProfileProvider.CUSTOM
+    }
 
     fun supportsTcpRelay(profile: Profile): Boolean =
         isTunnelBear(profile) ||
@@ -86,12 +100,20 @@ object ProfileRuntime {
                 }
             }
         } else if (relayPort != null) {
+            var replacedRemote = false
             for (i in lines.indices) {
                 val t = lines[i].trim()
                 when (directive(t)) {
                     "proto" -> lines[i] = "proto tcp-client"
-                    "remote" -> lines[i] = "remote 127.0.0.1 $relayPort tcp-client"
-                    "explicit-exit-notify" -> lines[i] = ""
+                    "remote" -> {
+                        lines[i] = if (!replacedRemote) {
+                            replacedRemote = true
+                            "remote 127.0.0.1 $relayPort tcp-client"
+                        } else {
+                            ""
+                        }
+                    }
+                    "remote-random", "explicit-exit-notify" -> lines[i] = ""
                 }
             }
         }

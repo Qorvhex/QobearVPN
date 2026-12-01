@@ -25,6 +25,9 @@ object OpenVpnRuntime {
     @Volatile
     internal var datagramProtector: ((DatagramSocket) -> Boolean)? = null
 
+    @Volatile
+    internal var fdProtector: ((Int) -> Boolean)? = null
+
     const val SELF_CREDENTIAL = "@profile"
     const val CUSTOM_PROFILE_CREDENTIAL = "@custom"
 
@@ -48,24 +51,30 @@ object OpenVpnRuntime {
         transientCredentials.clear()
     }
 
-    fun resolveAccountId(profile: Profile, activeAccountId: String?): String? {
+    fun resolveAccountId(profile: Profile, activeAccountId: String?): String? =
+        resolveAccountId(profile, activeTunnelBearAccountId = activeAccountId, activeProtonAccountId = null)
+
+    fun resolveAccountId(
+        profile: Profile,
+        activeTunnelBearAccountId: String?,
+        activeProtonAccountId: String?,
+    ): String? {
         val isTb = ProfileRuntime.isTunnelBear(profile)
+        val isProton = ProfileRuntime.isProton(profile)
         return when {
-            profile.selfContained && !isTb -> SELF_CREDENTIAL
-            !isTb -> {
-                if (profile.hasSavedCredentials || hasTransientProfileCredentials(profile.id)) {
-                    CUSTOM_PROFILE_CREDENTIAL
-                } else {
-                    null
-                }
-            }
-            else -> activeAccountId
+            isTb -> activeTunnelBearAccountId
+            isProton -> activeProtonAccountId
+            profile.selfContained -> SELF_CREDENTIAL
+            profile.hasSavedCredentials || hasTransientProfileCredentials(profile.id) -> CUSTOM_PROFILE_CREDENTIAL
+            else -> null
         }
     }
 
     fun protect(socket: Socket): Boolean = socketProtector?.invoke(socket) ?: true
 
     fun protect(socket: DatagramSocket): Boolean = datagramProtector?.invoke(socket) ?: true
+
+    fun protectFd(fd: Int): Boolean = fdProtector?.invoke(fd) ?: true
 
     fun connect(context: Context, profileId: String, accountId: String): Boolean {
         val intent = Intent(context, QobearVpnService::class.java)

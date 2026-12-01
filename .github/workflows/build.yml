@@ -56,13 +56,13 @@ jobs:
       - name: Fetch and verify OpenVPN 3 native dependencies
         run: python3 scripts/fetch_openvpn_deps.py
 
-      - name: Native C++ OpenVPN 3 profile check (all 47 TunnelBear .ovpn)
+      - name: Native C++ OpenVPN 3 profile check (TunnelBear + ProtonVPN .ovpn)
         run: |
           cmake -S app/src/main/cpp -B build/host-check \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build build/host-check --parallel $(nproc)
-          ./build/host-check/qobear_profile_check app/src/main/assets/profiles/*.ovpn
+          ./build/host-check/qobear_profile_check app/src/main/assets/profiles/*.ovpn app/src/main/assets/proton_profiles/*.ovpn
 
       - name: Set up Android SDK, NDK, and CMake
         uses: android-actions/setup-android@v4

@@ -4,7 +4,9 @@ import android.content.Context
 import com.qorvhex.qobearvpn.model.AppLanguage
 import com.qorvhex.qobearvpn.model.AppThemeMode
 import com.qorvhex.qobearvpn.model.BypassRegion
+import com.qorvhex.qobearvpn.model.ConnectionMode
 import com.qorvhex.qobearvpn.model.DnsPreset
+import com.qorvhex.qobearvpn.model.ServerFilter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,7 +14,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 
 data class AppSettings(
-    val onboardingCompleted: Boolean = false,
+    val onboardingCompleted: Boolean = true,
     val bypassRegion: BypassRegion = BypassRegion.IRAN,
     val language: AppLanguage = AppLanguage.FA,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
@@ -22,14 +24,29 @@ data class AppSettings(
     val autoReconnect: Boolean = true,
     val dpiBypassEnabled: Boolean = false,
     val autoConnectBestServer: Boolean = true,
+    val adBlockEnabled: Boolean = false,
+    val connectionMode: ConnectionMode = ConnectionMode.VPN,
+    val proxyPort: Int = DEFAULT_PROXY_PORT,
+    val lastServerFilter: ServerFilter = ServerFilter.ALL,
+    val sortByFastest: Boolean = true,
+    val onlyReachable: Boolean = false,
+    val autoFastestSelected: Boolean = false,
 ) {
-    fun effectiveDnsServers(): List<String> = when (dnsPreset) {
-        DnsPreset.TUNNELBEAR -> emptyList()
-        DnsPreset.CUSTOM -> parseValidIpv4List(customDns).orEmpty().ifEmpty { DnsPreset.CLOUDFLARE.servers }
+    fun effectiveDnsServers(): List<String> = when {
+        adBlockEnabled -> DnsPreset.ADGUARD.servers
+        dnsPreset == DnsPreset.TUNNELBEAR -> emptyList()
+        dnsPreset == DnsPreset.CUSTOM -> parseValidIpv4List(customDns).orEmpty().ifEmpty { DnsPreset.CLOUDFLARE.servers }
         else -> dnsPreset.servers
     }
 
     companion object {
+        const val DEFAULT_PROXY_PORT = 10808
+
+        fun parseValidProxyPort(input: String): Int? {
+            val port = input.trim().toIntOrNull() ?: return null
+            return port.takeIf { it in 1024..65535 }
+        }
+
         private val STRICT_IPV4_REGEX = Regex(
             "^((25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)\\.){3}(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)$"
         )
@@ -63,7 +80,7 @@ class SettingsStore private constructor(context: Context) {
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private fun read(): AppSettings = AppSettings(
-        onboardingCompleted = prefs.getBoolean(KEY_ONBOARDED, false),
+        onboardingCompleted = prefs.getBoolean(KEY_ONBOARDED, true),
         bypassRegion = BypassRegion.fromId(prefs.getString(KEY_BYPASS_REGION, BypassRegion.IRAN.id)),
         language = AppLanguage.fromId(prefs.getString(KEY_LANGUAGE, AppLanguage.FA.id)),
         themeMode = AppThemeMode.fromId(prefs.getString(KEY_THEME, AppThemeMode.DARK.id)),
@@ -73,6 +90,14 @@ class SettingsStore private constructor(context: Context) {
         autoReconnect = prefs.getBoolean(KEY_AUTO_RECONNECT, true),
         dpiBypassEnabled = prefs.getBoolean(KEY_DPI_BYPASS, false),
         autoConnectBestServer = prefs.getBoolean(KEY_AUTO_SERVER, true),
+        adBlockEnabled = prefs.getBoolean(KEY_ADBLOCK, false),
+        connectionMode = ConnectionMode.fromId(prefs.getString(KEY_CONNECTION_MODE, ConnectionMode.VPN.id)),
+        proxyPort = prefs.getInt(KEY_PROXY_PORT, AppSettings.DEFAULT_PROXY_PORT).takeIf { it in 1024..65535 }
+            ?: AppSettings.DEFAULT_PROXY_PORT,
+        lastServerFilter = ServerFilter.fromId(prefs.getString(KEY_LAST_SERVER_FILTER, ServerFilter.ALL.id)),
+        sortByFastest = prefs.getBoolean(KEY_SORT_FASTEST, true),
+        onlyReachable = prefs.getBoolean(KEY_ONLY_REACHABLE, false),
+        autoFastestSelected = prefs.getBoolean(KEY_AUTO_FASTEST_SELECTED, false),
     )
 
     @Synchronized
@@ -89,6 +114,13 @@ class SettingsStore private constructor(context: Context) {
             .putBoolean(KEY_AUTO_RECONNECT, next.autoReconnect)
             .putBoolean(KEY_DPI_BYPASS, next.dpiBypassEnabled)
             .putBoolean(KEY_AUTO_SERVER, next.autoConnectBestServer)
+            .putBoolean(KEY_ADBLOCK, next.adBlockEnabled)
+            .putString(KEY_CONNECTION_MODE, next.connectionMode.id)
+            .putInt(KEY_PROXY_PORT, next.proxyPort)
+            .putString(KEY_LAST_SERVER_FILTER, next.lastServerFilter.id)
+            .putBoolean(KEY_SORT_FASTEST, next.sortByFastest)
+            .putBoolean(KEY_ONLY_REACHABLE, next.onlyReachable)
+            .putBoolean(KEY_AUTO_FASTEST_SELECTED, next.autoFastestSelected)
             .apply()
         _settings.value = next
     }
@@ -104,6 +136,13 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_AUTO_RECONNECT = "auto_reconnect"
         private const val KEY_DPI_BYPASS = "dpi_bypass_enabled"
         private const val KEY_AUTO_SERVER = "auto_server"
+        private const val KEY_ADBLOCK = "adblock_enabled"
+        private const val KEY_CONNECTION_MODE = "connection_mode"
+        private const val KEY_PROXY_PORT = "proxy_port"
+        private const val KEY_LAST_SERVER_FILTER = "last_server_filter"
+        private const val KEY_SORT_FASTEST = "sort_fastest"
+        private const val KEY_ONLY_REACHABLE = "only_reachable"
+        private const val KEY_AUTO_FASTEST_SELECTED = "auto_fastest_selected"
 
         @Volatile
         private var instance: SettingsStore? = null

@@ -1,9 +1,13 @@
 package com.qorvhex.qobearvpn.data
 
 import com.qorvhex.qobearvpn.model.BypassRegion
+import com.qorvhex.qobearvpn.model.ConnectionMode
+import com.qorvhex.qobearvpn.model.DnsPreset
 import com.qorvhex.qobearvpn.model.ProbeResult
 import com.qorvhex.qobearvpn.model.Profile
+import com.qorvhex.qobearvpn.model.ProfileProvider
 import com.qorvhex.qobearvpn.model.Remote
+import com.qorvhex.qobearvpn.model.ServerFilter
 import com.qorvhex.qobearvpn.model.ServerPolicy
 import com.qorvhex.qobearvpn.service.OpenVpnRuntime
 import org.junit.Assert.assertEquals
@@ -131,5 +135,32 @@ class AppSettingsTest {
 
         assertEquals("tb-1", OpenVpnRuntime.resolveAccountId(tunnelBear, "tb-1"))
         assertNull(OpenVpnRuntime.resolveAccountId(tunnelBear, null))
+    }
+
+    @Test
+    fun proxyPortAdBlockAndProviderIsolationWorkAsExpected() {
+        val defaults = AppSettings()
+        assertTrue(defaults.onboardingCompleted)
+        assertEquals(ConnectionMode.VPN, defaults.connectionMode)
+        assertEquals(10808, defaults.proxyPort)
+        assertFalse(defaults.adBlockEnabled)
+        assertEquals(ServerFilter.ALL, defaults.lastServerFilter)
+
+        assertEquals(10808, AppSettings.parseValidProxyPort("10808"))
+        assertNull(AppSettings.parseValidProxyPort("80"))
+        assertNull(AppSettings.parseValidProxyPort("70000"))
+
+        val adBlocked = defaults.copy(dnsPreset = DnsPreset.GOOGLE, adBlockEnabled = true)
+        assertEquals(DnsPreset.ADGUARD.servers, adBlocked.effectiveDnsServers())
+
+        val proton = Profile(
+            id = "p-ca-13",
+            name = "ca-free-13.protonvpn.tcp",
+            config = "client\ndev tun\nremote 79.127.254.65 443 tcp\nauth-user-pass\n",
+            remotes = listOf(Remote("79.127.254.65", 443, "tcp")),
+            provider = ProfileProvider.PROTON,
+        )
+        assertEquals("proton-1", OpenVpnRuntime.resolveAccountId(proton, "tb-1", "proton-1"))
+        assertNull(OpenVpnRuntime.resolveAccountId(proton, "tb-1", null))
     }
 }

@@ -62,6 +62,12 @@ class QobearTileService : TileService() {
             return
         }
 
+        val settings = SettingsStore.get(this).settings.value
+        if (settings.autoFastestSelected) {
+            if (!OpenVpnRuntime.switchToFastest(this)) openApp()
+            return
+        }
+
         val repo = QobearRepository.get(this).data.value
         val selected = repo.profiles.firstOrNull { it.id == repo.selectedProfileId }
             ?: ServerPolicy.fastest(repo.profiles, System.currentTimeMillis(), allowStale = true)
@@ -72,7 +78,7 @@ class QobearTileService : TileService() {
             return
         }
 
-        val accountId = OpenVpnRuntime.resolveAccountId(selected, repo.activeAccountId)
+        val accountId = OpenVpnRuntime.resolveAccountId(selected, repo.activeAccountId, repo.activeProtonAccountId)
 
         if (accountId == null) {
             openApp()

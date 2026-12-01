@@ -10,6 +10,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.qorvhex.qobearvpn.core.AccountVerifier
+import com.qorvhex.qobearvpn.core.AccountVerifyResult
 import com.qorvhex.qobearvpn.core.ConfigArchiveExtractor
 import com.qorvhex.qobearvpn.core.OpenVpnLatency
 import com.qorvhex.qobearvpn.core.ProfileImporter
@@ -22,13 +24,18 @@ import com.qorvhex.qobearvpn.data.QobearRepository
 import com.qorvhex.qobearvpn.data.SettingsStore
 import com.qorvhex.qobearvpn.data.SplitTunnelConfig
 import com.qorvhex.qobearvpn.data.SplitTunnelStore
+import com.qorvhex.qobearvpn.model.AccountProvider
 import com.qorvhex.qobearvpn.model.AppLanguage
 import com.qorvhex.qobearvpn.model.AppThemeMode
+import com.qorvhex.qobearvpn.model.AuthState
 import com.qorvhex.qobearvpn.model.BypassRegion
+import com.qorvhex.qobearvpn.model.ConnectionMode
 import com.qorvhex.qobearvpn.model.ConnectionPhase
+import com.qorvhex.qobearvpn.model.CountryGeoMapper
 import com.qorvhex.qobearvpn.model.DnsPreset
 import com.qorvhex.qobearvpn.model.OpenVpnConnection
 import com.qorvhex.qobearvpn.model.Profile
+import com.qorvhex.qobearvpn.model.ServerFilter
 import com.qorvhex.qobearvpn.model.ServerPolicy
 import com.qorvhex.qobearvpn.model.SplitTunnelMode
 import com.qorvhex.qobearvpn.service.OpenVpnRuntime
@@ -84,9 +91,11 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
     // Survives Activity recreation during VPN/Notification system permission dialogs
     var pendingConnectProfileId: String? = null
     var pendingConnectAccountId: String? = null
+    var pendingConnectPreserveAutoFastest: Boolean = false
 
     private var batchProbeJob: Job? = null
     private var autoPickJob: Job? = null
+    private var activeProbeToken: Long = 0L
     private var lastConnectedProbeKey: String? = null
 
     init {
@@ -125,45 +134,52 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun completeOnboarding(
+    fun verifyAndSaveAccount(
+        id: String?,
+        provider: AccountProvider,
         username: String,
         password: String,
-        region: BypassRegion,
-        dpiBypassEnabled: Boolean,
-        language: AppLanguage,
+        forceUnverified: Boolean = false,
+        onResult: (AccountVerifyResult) -> Unit,
     ) {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                if (username.isNotBlank() && password.isNotEmpty()) {
-                    repo.saveAccount(null, username, password)
-                }
-                settingsStore.update {
-                    it.copy(
-                        onboardingCompleted = true,
-                        bypassRegion = region,
-                        dpiBypassEnabled = dpiBypassEnabled,
-                        language = language,
-                    )
-                }
-            } catch (e: Exception) {
-                ConnectionLogStore.append("Onboarding", "Save failed: ${e.message}", isError = true)
-                _bannerMessage.value = "SAVE_FAILED"
+            val result = if (forceUnverified) {
+                AccountVerifyResult.Verified
+            } else {
+                AccountVerifier.verify(
+                    context = getApplication(),
+                    provider = provider,
+                    username = username.trim(),
+                    password = password,
+                    profiles = catalog.value.profiles,
+                    bypassRegion = settings.value.bypassRegion,
+                    dpiBypass = settings.value.dpiBypassEnabled,
+                )
             }
-        }
-    }
 
-    fun saveAccount(id: String?, username: String, password: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val acc = repo.saveAccount(id, username, password)
-                repo.selectAccount(acc.id)
-                val err = OpenVpnRuntime.connection.value.error
-                if (err == "AUTH_FAILED" || err == "ACCOUNT_REQUIRED") {
-                    OpenVpnRuntime.clearError()
+            if (result is AccountVerifyResult.Verified) {
+                try {
+                    val authState = if (forceUnverified) AuthState.UNKNOWN else AuthState.ACCEPTED
+                    val acc = repo.saveAccount(id, username, password, provider = provider, authState = authState)
+                    repo.selectAccount(acc.id)
+                    val err = OpenVpnRuntime.connection.value.error
+                    if (err == "AUTH_FAILED" || err == "ACCOUNT_REQUIRED" ||
+                        err == "PROTON_AUTH_FAILED" || err == "PROTON_ACCOUNT_REQUIRED"
+                    ) {
+                        OpenVpnRuntime.clearError()
+                    }
+                    _bannerMessage.value = if (forceUnverified) "ACCOUNT_SAVED_UNVERIFIED" else "ACCOUNT_VERIFIED"
+                } catch (e: Exception) {
+                    ConnectionLogStore.append("Account", "Save failed: ${e.message}", isError = true)
+                    _bannerMessage.value = "SAVE_FAILED"
+                    withContext(Dispatchers.Main) {
+                        onResult(AccountVerifyResult.NetworkError("SAVE_FAILED"))
+                    }
+                    return@launch
                 }
-            } catch (e: Exception) {
-                ConnectionLogStore.append("Account", "Save failed: ${e.message}", isError = true)
-                _bannerMessage.value = "SAVE_FAILED"
+            }
+            withContext(Dispatchers.Main) {
+                onResult(result)
             }
         }
     }
@@ -224,7 +240,40 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
         settingsStore.update { it.copy(dpiBypassEnabled = enabled) }
     }
 
-    fun selectProfile(profileId: String) {
+    fun setAdBlockEnabled(enabled: Boolean) {
+        settingsStore.update { it.copy(adBlockEnabled = enabled) }
+    }
+
+    fun setConnectionMode(mode: ConnectionMode) {
+        settingsStore.update { it.copy(connectionMode = mode) }
+    }
+
+    fun setProxyPort(port: Int) {
+        if (port in 1024..65535) {
+            settingsStore.update { it.copy(proxyPort = port) }
+        }
+    }
+
+    fun setLastServerFilter(filter: ServerFilter) {
+        settingsStore.update { it.copy(lastServerFilter = filter) }
+    }
+
+    fun setSortByFastest(enabled: Boolean) {
+        settingsStore.update { it.copy(sortByFastest = enabled) }
+    }
+
+    fun setOnlyReachable(enabled: Boolean) {
+        settingsStore.update { it.copy(onlyReachable = enabled) }
+    }
+
+    fun selectAutoFastest(selected: Boolean) {
+        settingsStore.update { it.copy(autoFastestSelected = selected) }
+    }
+
+    fun selectProfile(profileId: String, clearAutoFastest: Boolean = true) {
+        if (clearAutoFastest) {
+            settingsStore.update { it.copy(autoFastestSelected = false) }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 repo.selectProfile(profileId)
@@ -240,22 +289,31 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 repo.updateProfile(profileId) { it.copy(favorite = !it.favorite) }
             } catch (e: Exception) {
+                ConnectionLogStore.append("Profiles", "Toggle favorite failed: ${e.message}", isError = true)
                 _bannerMessage.value = "SAVE_FAILED"
             }
         }
     }
 
     fun removeCustomProfile(profileId: String) {
+        removeCustomProfiles(setOf(profileId))
+    }
+
+    fun removeCustomProfiles(profileIds: Set<String>) {
+        if (profileIds.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val conn = OpenVpnRuntime.connection.value
-                if (conn.active && conn.profileId == profileId) {
+                if (conn.active && conn.profileId in profileIds) {
                     OpenVpnRuntime.disconnect(getApplication())
-                } else if (!conn.active && conn.profileId == profileId && conn.error != null) {
+                } else if (!conn.active && conn.profileId in profileIds && conn.error != null) {
                     OpenVpnRuntime.clearError()
                 }
-                OpenVpnRuntime.clearTransientProfileCredentials(profileId)
-                repo.removeCustomProfile(profileId)
+                profileIds.forEach { OpenVpnRuntime.clearTransientProfileCredentials(it) }
+                repo.removeCustomProfiles(profileIds)
+                if (profileIds.size > 1) {
+                    _bannerMessage.value = "DELETED_CUSTOM:${profileIds.size}"
+                }
             } catch (e: Exception) {
                 ConnectionLogStore.append("Profiles", "Remove custom profile failed: ${e.message}", isError = true)
                 _bannerMessage.value = "SAVE_FAILED"
@@ -296,6 +354,7 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val res = OpenVpnLatency.measure(getApplication(), profile, region, dpi)
                 runCatching { repo.updateProfile(profile.id) { it.copy(probe = res) } }
+                    .onFailure { ConnectionLogStore.append("Probe", "Save single probe failed: ${it.message}", isError = true) }
             } finally {
                 _probingIds.update { it - profile.id }
             }
@@ -313,11 +372,12 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
         val region = currentSettings.bypassRegion
         val dpi = currentSettings.dpiBypassEnabled
         val ownIds = profiles.map { it.id }.toSet()
+        val token = ++activeProbeToken
         _probingIds.value = ownIds
         _probeTotal.value = profiles.size
 
         batchProbeJob = viewModelScope.launch {
-            val semaphore = Semaphore(8)
+            val semaphore = Semaphore(12)
             try {
                 coroutineScope {
                     profiles.map { profile ->
@@ -325,40 +385,57 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
                             semaphore.withPermit {
                                 val res = OpenVpnLatency.measure(getApplication(), profile, region, dpi)
                                 repo.updateProfileProbeInMemory(profile.id, res)
-                                _probingIds.update { it - profile.id }
+                                if (activeProbeToken == token) {
+                                    _probingIds.update { it - profile.id }
+                                }
                             }
                         }
                     }.joinAll()
                 }
             } catch (_: CancellationException) {
             } catch (e: Exception) {
-                _bannerMessage.value = e.message ?: "PROBE_FAILED"
+                ConnectionLogStore.append("Probe", "Batch probe error: ${e.message}", isError = true)
+                _bannerMessage.value = "PROBE_FAILED"
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
                     runCatching { repo.persistCatalog() }.onFailure {
                         ConnectionLogStore.append("Probe", "Failed saving batch probes: ${it.message}", isError = true)
                     }
                 }
-                _probingIds.update { it - ownIds }
-                if (_probingIds.value.isEmpty()) _probeTotal.value = 0
+                if (activeProbeToken == token) {
+                    _probingIds.update { it - ownIds }
+                    if (_probingIds.value.isEmpty()) _probeTotal.value = 0
+                }
             }
         }
     }
 
     fun cancelProbes() {
+        activeProbeToken++
         batchProbeJob?.cancel()
         autoPickJob?.cancel()
         _probingIds.value = emptySet()
         _probeTotal.value = 0
     }
 
-    fun connectProfile(profile: Profile) {
+    fun connectProfile(profile: Profile, preserveAutoFastest: Boolean = false) {
         cancelProbes()
         val data = catalog.value
         val liveProfile = data.profiles.firstOrNull { it.id == profile.id } ?: profile
-        val accountId = OpenVpnRuntime.resolveAccountId(liveProfile, data.activeAccountId) ?: run {
-            _bannerMessage.value = if (ProfileRuntime.isTunnelBear(liveProfile)) "ACCOUNT_REQUIRED" else "CUSTOM_AUTH_FAILED"
+        val accountId = OpenVpnRuntime.resolveAccountId(
+            liveProfile,
+            data.activeAccountId,
+            data.activeProtonAccountId,
+        ) ?: run {
+            _bannerMessage.value = when {
+                ProfileRuntime.isTunnelBear(liveProfile) -> "ACCOUNT_REQUIRED"
+                ProfileRuntime.isProton(liveProfile) -> "PROTON_ACCOUNT_REQUIRED"
+                else -> "CUSTOM_AUTH_FAILED"
+            }
             return
+        }
+        if (!preserveAutoFastest) {
+            settingsStore.update { it.copy(autoFastestSelected = false) }
         }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { repo.selectProfile(liveProfile.id) }.onFailure {
@@ -381,42 +458,51 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val data = catalog.value
-        val candidatePool = if (data.activeAccountId != null) {
-            data.profiles
-        } else {
-            data.profiles.filter { !ProfileRuntime.isTunnelBear(it) }
+        val candidatePool = data.profiles.filter { profile ->
+            OpenVpnRuntime.resolveAccountId(profile, data.activeAccountId, data.activeProtonAccountId) != null
         }
         if (candidatePool.isEmpty()) {
-            _bannerMessage.value = if (data.profiles.isEmpty()) "NO_PROFILES" else "ACCOUNT_REQUIRED"
+            _bannerMessage.value = when {
+                data.profiles.isEmpty() -> "NO_PROFILES"
+                data.activeAccountId == null && data.activeProtonAccountId != null -> "ACCOUNT_REQUIRED"
+                data.activeProtonAccountId == null && data.profiles.any { ProfileRuntime.isProton(it) } &&
+                    data.profiles.none { ProfileRuntime.isTunnelBear(it) } -> "PROTON_ACCOUNT_REQUIRED"
+                else -> "ACCOUNT_REQUIRED"
+            }
             if (data.profiles.isNotEmpty()) onNeedTunnelBearAccount()
             return
         }
-        val now = System.currentTimeMillis()
-        val freshBest = ServerPolicy.fastest(candidatePool, now, allowStale = false)
-        if (freshBest != null) {
-            dispatchResolvedProfile(
-                freshBest,
-                data.activeAccountId,
-                onNeedVpnPermission,
-                onNeedCustomAuth,
-                onNeedTunnelBearAccount,
-            )
-            return
-        }
+        settingsStore.update { it.copy(autoFastestSelected = true) }
 
+        // Always perform fresh pings on every connect when Fastest Server is selected,
+        // prioritizing favorites, custom nodes, previously reachable nodes, and diverse countries.
         batchProbeJob?.cancel()
-        val priorityCandidates = (candidatePool.filter { it.favorite } + candidatePool)
+        val diverseProton = candidatePool
+            .filter { ProfileRuntime.isProton(it) }
+            .groupBy { CountryGeoMapper.resolve(it).isoCode ?: it.name }
+            .values
+            .flatMap { it.take(2) }
+        val priorityCandidates = (
+            candidatePool.filter { it.favorite } +
+                candidatePool.filter { it.isCustom } +
+                candidatePool.filter { it.probe?.isReachable == true } +
+                diverseProton +
+                candidatePool
+            )
             .distinctBy { it.id }
-            .take(16)
+            .take(40)
+
         val currentSettings = settings.value
         val region = currentSettings.bypassRegion
         val dpi = currentSettings.dpiBypassEnabled
         val ownIds = priorityCandidates.map { it.id }.toSet()
+        val token = ++activeProbeToken
         _probingIds.value = ownIds
         _probeTotal.value = priorityCandidates.size
 
+        val probeStartedAt = System.currentTimeMillis()
         autoPickJob = viewModelScope.launch {
-            val semaphore = Semaphore(8)
+            val semaphore = Semaphore(12)
             try {
                 coroutineScope {
                     priorityCandidates.map { profile ->
@@ -424,25 +510,29 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
                             semaphore.withPermit {
                                 val res = OpenVpnLatency.measure(getApplication(), profile, region, dpi)
                                 repo.updateProfileProbeInMemory(profile.id, res)
-                                _probingIds.update { it - profile.id }
+                                if (activeProbeToken == token) {
+                                    _probingIds.update { it - profile.id }
+                                }
                             }
                         }
                     }.joinAll()
                 }
                 val liveProfiles = catalog.value.profiles
-                val probePool = if (catalog.value.activeAccountId != null) {
-                    liveProfiles
-                } else {
-                    liveProfiles.filter { !ProfileRuntime.isTunnelBear(it) }
+                val probePool = liveProfiles.filter { profile ->
+                    profile.id in ownIds &&
+                        OpenVpnRuntime.resolveAccountId(
+                            profile,
+                            catalog.value.activeAccountId,
+                            catalog.value.activeProtonAccountId,
+                        ) != null &&
+                        (profile.probe?.checkedAt ?: 0L) >= probeStartedAt
                 }
-                val chosen = ServerPolicy.fastest(probePool, System.currentTimeMillis(), allowStale = true)
-                    ?: probePool.firstOrNull { it.id == data.selectedProfileId && it.probe?.error == "CONTROL_AUTH" }
-                    ?: probePool.firstOrNull { it.favorite && it.probe?.error == "CONTROL_AUTH" }
-                    ?: probePool.firstOrNull { it.probe?.error == "CONTROL_AUTH" }
+                val chosen = ServerPolicy.fastest(probePool, System.currentTimeMillis(), allowStale = false)
                 if (chosen != null) {
                     dispatchResolvedProfile(
                         chosen,
                         catalog.value.activeAccountId,
+                        catalog.value.activeProtonAccountId,
                         onNeedVpnPermission,
                         onNeedCustomAuth,
                         onNeedTunnelBearAccount,
@@ -452,33 +542,37 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (_: CancellationException) {
             } catch (e: Exception) {
-                _bannerMessage.value = e.message ?: "AUTO_PROBE_FAILED"
+                ConnectionLogStore.append("Probe", "Auto-pick probe error: ${e.message}", isError = true)
+                _bannerMessage.value = "AUTO_PROBE_FAILED"
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
                     runCatching { repo.persistCatalog() }.onFailure {
                         ConnectionLogStore.append("Probe", "Failed saving auto-pick probes: ${it.message}", isError = true)
                     }
                 }
-                _probingIds.update { it - ownIds }
-                if (_probingIds.value.isEmpty()) _probeTotal.value = 0
+                if (activeProbeToken == token) {
+                    _probingIds.update { it - ownIds }
+                    if (_probingIds.value.isEmpty()) _probeTotal.value = 0
+                }
             }
         }
     }
 
     private fun dispatchResolvedProfile(
         profile: Profile,
-        activeAccountId: String?,
+        activeTunnelBearAccountId: String?,
+        activeProtonAccountId: String?,
         onNeedVpnPermission: (Profile, String) -> Unit,
         onNeedCustomAuth: (Profile) -> Unit,
         onNeedTunnelBearAccount: () -> Unit,
     ) {
-        selectProfile(profile.id)
-        val resolvedAccount = OpenVpnRuntime.resolveAccountId(profile, activeAccountId)
+        selectProfile(profile.id, clearAutoFastest = false)
+        val resolvedAccount = OpenVpnRuntime.resolveAccountId(profile, activeTunnelBearAccountId, activeProtonAccountId)
         when {
             resolvedAccount != null -> onNeedVpnPermission(profile, resolvedAccount)
-            !ProfileRuntime.isTunnelBear(profile) -> onNeedCustomAuth(profile)
+            !ProfileRuntime.isTunnelBear(profile) && !ProfileRuntime.isProton(profile) -> onNeedCustomAuth(profile)
             else -> {
-                _bannerMessage.value = "ACCOUNT_REQUIRED"
+                _bannerMessage.value = if (ProfileRuntime.isProton(profile)) "PROTON_ACCOUNT_REQUIRED" else "ACCOUNT_REQUIRED"
                 onNeedTunnelBearAccount()
             }
         }

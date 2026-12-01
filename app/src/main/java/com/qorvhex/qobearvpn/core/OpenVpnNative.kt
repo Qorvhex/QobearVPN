@@ -26,6 +26,15 @@ object OpenVpnNative {
     external fun evaluate(config: String): String
     external fun create(): Long
     external fun run(handle: Long, config: String, username: String, password: String, callback: Any): String
+    external fun probeHandshake(handle: Long, config: String, timeoutSec: Int, callback: Any?): String
+    external fun verifyCredentials(
+        handle: Long,
+        config: String,
+        username: String,
+        password: String,
+        timeoutSec: Int,
+        callback: Any?,
+    ): String
     external fun stop(handle: Long)
     external fun release(handle: Long)
 }

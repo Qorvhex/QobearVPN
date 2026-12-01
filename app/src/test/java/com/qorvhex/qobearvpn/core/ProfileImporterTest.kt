@@ -1,6 +1,7 @@
 package com.qorvhex.qobearvpn.core
 
 import com.qorvhex.qobearvpn.model.ProfileImportException
+import com.qorvhex.qobearvpn.model.ProfileProvider
 import com.qorvhex.qobearvpn.service.OpenVpnRuntime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -132,5 +133,37 @@ class ProfileImporterTest {
         assertTrue(parsed.isCustom)
         assertFalse(ProfileRuntime.isTunnelBear(parsed))
         assertNull(OpenVpnRuntime.resolveAccountId(parsed, "tb-account"))
+    }
+
+    @Test
+    fun parsesAllBundledProtonProfilesFromAssetsDirectory() {
+        val dir = listOf(
+            File("src/main/assets/proton_profiles"),
+            File("app/src/main/assets/proton_profiles"),
+        ).firstOrNull { it.exists() && it.isDirectory }
+        assertNotNull("Bundled assets/proton_profiles directory missing", dir)
+
+        val files = dir!!.listFiles { f -> f.extension.equals("ovpn", true) }.orEmpty()
+        assertEquals(118, files.size)
+        files.forEach { file ->
+            val p = ProfileImporter.parse(file.name, file.readText(), isCustom = false, provider = ProfileProvider.PROTON)
+            assertTrue(ProfileRuntime.isProton(p))
+            assertFalse(ProfileRuntime.isTunnelBear(p))
+            assertTrue(ProfileRuntime.supportsTcpRelay(p))
+            assertTrue(p.authenticatedControl)
+            assertFalse(p.selfContained)
+        }
+    }
+
+    @Test
+    fun importedProtonLookalikeDoesNotReceiveProtonCredentials() {
+        val crafted = sampleTunnelBear.replace(
+            "remote de.lazerpenguin.com 7011 tcp-client",
+            "remote 79.127.254.65 443 tcp"
+        )
+        val parsed = ProfileImporter.parse("ca-free-13.protonvpn.tcp.ovpn", crafted, isCustom = true)
+        assertTrue(parsed.isCustom)
+        assertFalse(ProfileRuntime.isProton(parsed))
+        assertNull(OpenVpnRuntime.resolveAccountId(parsed, activeTunnelBearAccountId = "tb-1", activeProtonAccountId = "p-1"))
     }
 }

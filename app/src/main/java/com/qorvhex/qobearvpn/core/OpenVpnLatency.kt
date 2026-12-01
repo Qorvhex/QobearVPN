@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.system.Os
+import androidx.annotation.Keep
 import com.qorvhex.qobearvpn.data.ConnectionLogStore
 import com.qorvhex.qobearvpn.model.BypassRegion
 import com.qorvhex.qobearvpn.model.ProbeResult
@@ -39,15 +40,23 @@ import kotlin.coroutines.resume
 
 object OpenVpnLatency {
     private const val MAX_CANDIDATES = 6
-    private const val REPLY_MS = 3_500
-    private const val TLS_MS = 5_000
+    private const val REPLY_MS = 3_000
+    private const val TLS_MS = 4_500
     private const val FLIGHT_BYTES = 2048
 
-    private data class Handshake(val rttMs: Long?, val tls: Boolean)
+    private data class Handshake(val rttMs: Long?, val tls: Boolean, val tcpConnected: Boolean = false)
 
     private val tlsContext by lazy {
         SSLContext.getInstance("TLS").apply { init(null, null, null) }
     }
+
+    internal fun isTlsAlert(payload: ByteArray): Boolean =
+        payload.isNotEmpty() && (payload[0].toInt() and 0xFF) == 0x15
+
+    internal fun isTlsHandshakeStart(payload: ByteArray): Boolean =
+        payload.size >= 2 &&
+            (payload[0].toInt() and 0xFF) == 0x16 &&
+            (payload[1].toInt() and 0xFF) == 0x03
 
     suspend fun measure(
         context: Context,
@@ -65,7 +74,7 @@ object OpenVpnLatency {
         val tcp = remote.protocol.startsWith("tcp")
         val method = if (tcp) "OPENVPN_TCP_TLS" else "OPENVPN_UDP_TLS"
         if (profile.authenticatedControl) {
-            return@withContext measureConnectOnly(remote.host, remote.port, remote.protocol, physicalNetwork)
+            return@withContext probeWithNativeCore(profile, relay, physicalNetwork)
         }
         try {
             currentCoroutineContext().ensureActive()
@@ -84,9 +93,12 @@ object OpenVpnLatency {
                 handshakeUdp(address, remote.port, physicalNetwork)
             }
             when {
-                r.rttMs == null -> ProbeResult(null, System.currentTimeMillis(), method, "NO_RESPONSE")
-                !r.tls -> ProbeResult(null, System.currentTimeMillis(), method, "TLS_BLOCKED")
-                else -> ProbeResult(r.rttMs, System.currentTimeMillis(), method, healthy = listOfNotNull(address.hostAddress))
+                r.tls && r.rttMs != null ->
+                    ProbeResult(r.rttMs, System.currentTimeMillis(), method, healthy = listOfNotNull(address.hostAddress))
+                r.tcpConnected || r.rttMs != null ->
+                    ProbeResult(null, System.currentTimeMillis(), method, "FAKE_PING")
+                else ->
+                    ProbeResult(null, System.currentTimeMillis(), method, "NO_RESPONSE")
             }
         } catch (e: CancellationException) {
             throw e
@@ -96,35 +108,112 @@ object OpenVpnLatency {
         }
     }
 
-    private suspend fun measureConnectOnly(
-        host: String,
-        port: Int,
-        protocol: String,
+    @Keep
+    private class ProbeNativeCallback(private val physicalNetwork: Network?) {
+        @Keep
+        fun configureTun(operation: String, value: Int): Boolean {
+            if (operation == "protect") {
+                return OpenVpnRuntime.protectFd(value)
+            }
+            return true
+        }
+    }
+
+    private suspend fun probeWithNativeCore(
+        profile: Profile,
+        relay: RelayProfile?,
         physicalNetwork: Network?,
     ): ProbeResult {
-        if (!protocol.startsWith("tcp")) {
-            return ProbeResult(null, System.currentTimeMillis(), "OPENVPN_UDP_AUTH", "CONTROL_AUTH")
+        val tcp = profile.remotes.any { it.protocol.startsWith("tcp", ignoreCase = true) }
+        val method = when {
+            relay != null && tcp -> "OPENVPN_DPI_TLS"
+            tcp -> "OPENVPN_NATIVE_TCP"
+            else -> "OPENVPN_NATIVE_UDP"
         }
-        return try {
-            val resolved = physicalNetwork?.getAllByName(host) ?: InetAddress.getAllByName(host)
-            val address = resolved.firstOrNull {
-                when {
-                    protocol.contains('4') -> it is Inet4Address
-                    protocol.contains('6') -> it is Inet6Address
-                    else -> true
-                }
-            } ?: return ProbeResult(null, System.currentTimeMillis(), "TCP_CONNECT", "NO_RESPONSE")
+        if (!OpenVpnNative.available()) {
+            ConnectionLogStore.append("Probe", "Native OpenVPN core unavailable for ${profile.name}", isError = true)
+            return ProbeResult(null, System.currentTimeMillis(), method, "CORE_UNAVAILABLE")
+        }
 
-            val rtt = withCancellableSocket(physicalNetwork) { socket ->
-                val start = System.nanoTime()
-                socket.connect(InetSocketAddress(address, port), REPLY_MS)
-                ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1)
+        currentCoroutineContext().ensureActive()
+        var tempRelay: SplitBypassRelay? = null
+        val handle = OpenVpnNative.create()
+        if (handle == 0L) {
+            return ProbeResult(null, System.currentTimeMillis(), method, "NO_RESPONSE")
+        }
+
+        return try {
+            val effectiveConfig = if (relay != null && tcp) {
+                val endpoints = profile.remotes.flatMap { rem ->
+                    val ips = runCatching {
+                        (physicalNetwork?.getAllByName(rem.host) ?: InetAddress.getAllByName(rem.host))
+                            .filterIsInstance<Inet4Address>()
+                            .mapNotNull { it.hostAddress }
+                    }.getOrDefault(emptyList()).ifEmpty { listOf(rem.host) }
+                    ips.map { ip -> ip to rem.port }
+                }.distinct()
+                val splitRelay = SplitBypassRelay(
+                    endpoints = endpoints,
+                    profile = relay,
+                    protectSocket = { s ->
+                        runCatching { physicalNetwork?.bindSocket(s) }.onFailure { err ->
+                            ConnectionLogStore.append("Probe", "Relay bindSocket failed: ${err.message}")
+                        }
+                        OpenVpnRuntime.protect(s)
+                    },
+                )
+                tempRelay = splitRelay
+                splitRelay.start()
+                ProfileRuntime.effective(profile, forceTcp = false, relayPort = splitRelay.localPort)
+            } else {
+                ProfileRuntime.effective(profile, forceTcp = false, relayPort = null)
             }
-            ProbeResult(rtt, System.currentTimeMillis(), "TCP_CONNECT", healthy = listOfNotNull(address.hostAddress))
+
+            val outcome = suspendCancellableCoroutine<String> { cont ->
+                cont.invokeOnCancellation {
+                    runCatching { OpenVpnNative.stop(handle) }
+                    runCatching { tempRelay?.close() }
+                }
+                thread(name = "qobear-probe-native", isDaemon = true) {
+                    val res = runCatching {
+                        OpenVpnNative.probeHandshake(
+                            handle,
+                            effectiveConfig,
+                            4,
+                            ProbeNativeCallback(physicalNetwork),
+                        )
+                    }.getOrElse { err ->
+                        ConnectionLogStore.append("Probe", "Native probe error (${profile.name}): ${err.message}", isError = true)
+                        "NO_RESPONSE"
+                    }
+                    if (cont.isActive) cont.resume(res)
+                }
+            }
+
+            val now = System.currentTimeMillis()
+            when {
+                outcome.startsWith("OK:") -> {
+                    val ms = outcome.removePrefix("OK:").toLongOrNull()?.coerceAtLeast(1L)
+                    if (ms != null) {
+                        val healthy = profile.remotes.map { it.host }.distinct()
+                        ProbeResult(ms, now, method, healthy = healthy)
+                    } else {
+                        ProbeResult(null, now, method, "FAKE_PING")
+                    }
+                }
+                outcome == "TLS_BLOCKED" || outcome == "CERT_VERIFY_FAIL" || outcome == "TLS_VERSION_MIN" ->
+                    ProbeResult(null, now, method, "FAKE_PING")
+                else ->
+                    ProbeResult(null, now, method, "NO_RESPONSE")
+            }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            ProbeResult(null, System.currentTimeMillis(), "TCP_CONNECT", "NO_RESPONSE")
+        } catch (e: Exception) {
+            ConnectionLogStore.append("Probe", "Probe exception (${profile.name}): ${e.message}", isError = true)
+            ProbeResult(null, System.currentTimeMillis(), method, "NO_RESPONSE")
+        } finally {
+            runCatching { tempRelay?.close() }
+            runCatching { OpenVpnNative.release(handle) }
         }
     }
 
@@ -161,8 +250,8 @@ object OpenVpnLatency {
                 method = method,
                 healthy = passed.map { it.first },
             )
-            results.any { it.second.rttMs != null } ->
-                ProbeResult(null, System.currentTimeMillis(), method, "TLS_BLOCKED")
+            results.any { it.second.tcpConnected || it.second.rttMs != null } ->
+                ProbeResult(null, System.currentTimeMillis(), method, "FAKE_PING")
             else ->
                 ProbeResult(null, System.currentTimeMillis(), method, "NO_RESPONSE")
         }
@@ -193,12 +282,14 @@ object OpenVpnLatency {
         cont.invokeOnCancellation { runCatching { socket.close() } }
 
         thread(name = "qobear-probe-tcp", isDaemon = true) {
+            var tcpConnected = false
             try {
                 socket.use { s ->
                     OpenVpnRuntime.protect(s)
                     s.tcpNoDelay = true
                     val start = System.nanoTime()
                     s.connect(InetSocketAddress(address, port), REPLY_MS)
+                    tcpConnected = true
                     if (relay != null) clampWindow(s, relay.clampWindow)
                     s.soTimeout = REPLY_MS
                     val out = s.getOutputStream()
@@ -209,10 +300,10 @@ object OpenVpnLatency {
 
                     val reply = readFrame(input)
                     if (!OpenVpnProbePacket.accepts(reply, session)) {
-                        if (cont.isActive) cont.resume(Handshake(null, false))
+                        if (cont.isActive) cont.resume(Handshake(null, false, tcpConnected = true))
                         return@thread
                     }
-                    val rtt = ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1)
+                    val resetRtt = ((System.nanoTime() - start) / 1_000_000).coerceAtLeast(1)
 
                     val hello = OpenVpnProbePacket.control(
                         session = session,
@@ -222,6 +313,7 @@ object OpenVpnLatency {
                         payload = clientHello(),
                     )
                     val framed = frame(hello)
+                    val helloStart = System.nanoTime()
                     if (relay != null) {
                         writeSplitBlocking(out, framed, relay) { !cont.isActive }
                     } else {
@@ -231,6 +323,7 @@ object OpenVpnLatency {
 
                     val deadline = System.currentTimeMillis() + TLS_MS
                     var got = 0
+                    var sawTlsHandshake = false
                     while (cont.isActive && System.currentTimeMillis() < deadline) {
                         s.soTimeout = (deadline - System.currentTimeMillis()).toInt().coerceIn(1, TLS_MS)
                         val pkt = try {
@@ -239,20 +332,25 @@ object OpenVpnLatency {
                             break
                         }
                         val tls = OpenVpnProbePacket.controlPayload(pkt) ?: continue
-                        if (tls.isNotEmpty() && tls[0].toInt() == 0x15) {
-                            if (cont.isActive) cont.resume(Handshake(rtt, true))
+                        if (isTlsAlert(tls)) {
+                            if (cont.isActive) cont.resume(Handshake(resetRtt, tls = false, tcpConnected = true))
                             return@thread
                         }
+                        if (!sawTlsHandshake && isTlsHandshakeStart(tls)) {
+                            sawTlsHandshake = true
+                        }
                         got += tls.size
-                        if (got >= FLIGHT_BYTES) {
-                            if (cont.isActive) cont.resume(Handshake(rtt, true))
+                        if (sawTlsHandshake && got >= FLIGHT_BYTES) {
+                            val tlsFlightRtt = ((System.nanoTime() - helloStart) / 1_000_000).coerceAtLeast(1)
+                            val measuredRtt = maxOf(resetRtt, tlsFlightRtt)
+                            if (cont.isActive) cont.resume(Handshake(measuredRtt, tls = true, tcpConnected = true))
                             return@thread
                         }
                     }
-                    if (cont.isActive) cont.resume(Handshake(rtt, false))
+                    if (cont.isActive) cont.resume(Handshake(resetRtt, tls = false, tcpConnected = true))
                 }
             } catch (_: Exception) {
-                if (cont.isActive) cont.resume(Handshake(null, false))
+                if (cont.isActive) cont.resume(Handshake(null, false, tcpConnected = tcpConnected))
             }
         }
     }
@@ -306,6 +404,7 @@ object OpenVpnLatency {
 
                     val until = System.currentTimeMillis() + TLS_MS
                     var got = 0
+                    var sawTlsHandshake = false
                     while (cont.isActive && System.currentTimeMillis() < until) {
                         s.soTimeout = (until - System.currentTimeMillis()).toInt().coerceIn(1, TLS_MS)
                         val packet = DatagramPacket(ByteArray(4096), 4096)
@@ -315,12 +414,15 @@ object OpenVpnLatency {
                             break
                         }
                         val tls = OpenVpnProbePacket.controlPayload(packet.data.copyOf(packet.length)) ?: continue
-                        if (tls.isNotEmpty() && tls[0].toInt() == 0x15) {
-                            if (cont.isActive) cont.resume(Handshake(rtt, true))
+                        if (isTlsAlert(tls)) {
+                            if (cont.isActive) cont.resume(Handshake(rtt, false))
                             return@thread
                         }
+                        if (!sawTlsHandshake && isTlsHandshakeStart(tls)) {
+                            sawTlsHandshake = true
+                        }
                         got += tls.size
-                        if (got >= FLIGHT_BYTES) {
+                        if (sawTlsHandshake && got >= FLIGHT_BYTES) {
                             if (cont.isActive) cont.resume(Handshake(rtt, true))
                             return@thread
                         }
@@ -329,23 +431,6 @@ object OpenVpnLatency {
                 }
             } catch (_: Exception) {
                 if (cont.isActive) cont.resume(Handshake(null, false))
-            }
-        }
-    }
-
-    private suspend fun <T> withCancellableSocket(
-        physicalNetwork: Network?,
-        block: (Socket) -> T,
-    ): T = suspendCancellableCoroutine { cont ->
-        val socket = physicalNetwork?.socketFactory?.createSocket() ?: Socket()
-        OpenVpnRuntime.protect(socket)
-        cont.invokeOnCancellation { runCatching { socket.close() } }
-        thread(name = "qobear-probe-conn", isDaemon = true) {
-            try {
-                val res = socket.use(block)
-                if (cont.isActive) cont.resume(res)
-            } catch (e: Exception) {
-                if (cont.isActive) cont.cancel(e)
             }
         }
     }

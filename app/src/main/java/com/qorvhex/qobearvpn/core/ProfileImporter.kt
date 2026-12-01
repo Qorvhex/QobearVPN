@@ -2,6 +2,7 @@ package com.qorvhex.qobearvpn.core
 
 import com.qorvhex.qobearvpn.model.Profile
 import com.qorvhex.qobearvpn.model.ProfileImportException
+import com.qorvhex.qobearvpn.model.ProfileProvider
 import com.qorvhex.qobearvpn.model.Remote
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
@@ -35,6 +36,7 @@ object ProfileImporter {
         text: String,
         companions: Map<String, String> = emptyMap(),
         isCustom: Boolean = false,
+        provider: ProfileProvider = ProfileProvider.CUSTOM,
     ): Profile {
         if (text.toByteArray().size > MAX_BYTES || '\u0000' in text) {
             throw ProfileImportException("Profile too large or contains invalid characters")
@@ -184,6 +186,7 @@ object ProfileImporter {
             name = cleanName,
             config = config,
             remotes = remotes,
+            provider = if (isCustom) ProfileProvider.CUSTOM else provider,
             authenticatedControl = controlAuth,
             isCustom = isCustom,
         )
