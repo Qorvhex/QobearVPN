@@ -482,62 +482,58 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
         }
         settingsStore.update { it.copy(autoFastestSelected = true) }
 
-        // Always perform fresh pings on every connect when Fastest Server is selected,
-        // prioritizing favorites, custom nodes, previously reachable nodes, and diverse countries.
+        // Probe across all available servers, stop immediately once 5 servers respond
+        // with a valid reachable ping, and connect to the lowest-latency one among those 5.
         batchProbeJob?.cancel()
         val diverseProton = candidatePool
             .filter { ProfileRuntime.isProton(it) }
             .groupBy { CountryGeoMapper.resolve(it).isoCode ?: it.name }
             .values
             .flatMap { it.take(2) }
-        val priorityCandidates = (
+        val tunnelBearList = candidatePool.filter { ProfileRuntime.isTunnelBear(it) }
+        val interleaved = buildList {
+            val maxLen = maxOf(tunnelBearList.size, diverseProton.size)
+            for (i in 0 until maxLen) {
+                if (i < tunnelBearList.size) add(tunnelBearList[i])
+                if (i < diverseProton.size) add(diverseProton[i])
+            }
+        }
+        val allCandidates = (
             candidatePool.filter { it.favorite } +
                 candidatePool.filter { it.isCustom } +
-                candidatePool.filter { it.probe?.isReachable == true } +
-                diverseProton +
+                interleaved +
                 candidatePool
-            )
-            .distinctBy { it.id }
-            .take(40)
+            ).distinctBy { it.id }
 
         val currentSettings = settings.value
         val region = currentSettings.bypassRegion
         val dpi = currentSettings.dpiBypassEnabled
-        val ownIds = priorityCandidates.map { it.id }.toSet()
+        val ownIds = allCandidates.map { it.id }.toSet()
         val token = ++activeProbeToken
         _probingIds.value = ownIds
-        _probeTotal.value = priorityCandidates.size
+        _probeTotal.value = allCandidates.size
 
-        val probeStartedAt = System.currentTimeMillis()
         autoPickJob = viewModelScope.launch {
-            val semaphore = Semaphore(12)
             try {
-                coroutineScope {
-                    priorityCandidates.map { profile ->
-                        launch(Dispatchers.IO) {
-                            semaphore.withPermit {
-                                val res = withTimeoutOrNull(8_500L) {
-                                    OpenVpnLatency.measure(getApplication(), profile, region, dpi)
-                                } ?: ProbeResult(null, System.currentTimeMillis(), "TIMEOUT", "NO_RESPONSE")
-                                repo.updateProfileProbeInMemory(profile.id, res)
-                                if (activeProbeToken == token) {
-                                    _probingIds.update { it - profile.id }
-                                }
-                            }
+                val firstFive = ServerPolicy.collectFirstReachable(
+                    candidates = allCandidates,
+                    targetCount = AUTO_BEST_TARGET_COUNT,
+                    concurrency = 16,
+                    probe = { profile ->
+                        withTimeoutOrNull(8_500L) {
+                            OpenVpnLatency.measure(getApplication(), profile, region, dpi)
+                        } ?: ProbeResult(null, System.currentTimeMillis(), "TIMEOUT", "NO_RESPONSE")
+                    },
+                    onEachResult = { profile, res ->
+                        repo.updateProfileProbeInMemory(profile.id, res)
+                        if (activeProbeToken == token) {
+                            _probingIds.update { it - profile.id }
                         }
-                    }.joinAll()
-                }
-                val liveProfiles = catalog.value.profiles
-                val probePool = liveProfiles.filter { profile ->
-                    profile.id in ownIds &&
-                        OpenVpnRuntime.resolveAccountId(
-                            profile,
-                            catalog.value.activeAccountId,
-                            catalog.value.activeProtonAccountId,
-                        ) != null &&
-                        (profile.probe?.checkedAt ?: 0L) >= probeStartedAt
-                }
-                val chosen = ServerPolicy.fastest(probePool, System.currentTimeMillis(), allowStale = false)
+                    },
+                )
+                val chosen = firstFive
+                    .minByOrNull { (_, probe) -> probe.millis ?: Long.MAX_VALUE }
+                    ?.first
                 if (chosen != null) {
                     dispatchResolvedProfile(
                         chosen,
@@ -692,5 +688,9 @@ class QobearViewModel(app: Application) : AndroidViewModel(app) {
         } finally {
             _appsLoading.value = false
         }
+    }
+
+    companion object {
+        private const val AUTO_BEST_TARGET_COUNT = 5
     }
 }

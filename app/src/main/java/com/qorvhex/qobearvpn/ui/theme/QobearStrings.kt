@@ -106,9 +106,9 @@ class QobearStrings(val fa: Boolean) {
     val stopPing = if (fa) "توقف پینگ" else "Stop"
     val autoConnectCardTitle = if (fa) "سریع‌ترین سرور (خودکار)" else "Fastest Server (Auto)"
     val autoConnectCardSub = if (fa) {
-        "با انتخاب این گزینه، در هر بار اتصال پینگ زنده گرفته و به کم‌تأخیرترین سرور وصل می‌شود"
+        "با انتخاب این گزینه، در هر بار اتصال از سرورها پینگ گرفته و به محض پاسخ ۵ سرور، کم‌تأخیرترین را وصل می‌کند"
     } else {
-        "Select to probe live latency on every connect and pick the fastest node"
+        "Probes servers on connect, stops once 5 respond, and connects to the fastest of the 5"
     }
     val autoFastestActiveBadge = if (fa) "انتخاب‌شده · پینگ خودکار هنگام اتصال" else "Selected · Probes on every connect"
     val searchServersHint = if (fa) "جستجوی کشور..." else "Search country..."

@@ -1,6 +1,10 @@
 package com.qorvhex.qobearvpn.core
 
 import com.qorvhex.qobearvpn.data.ConnectionLogStore
+import com.qorvhex.qobearvpn.model.ProbeResult
+import com.qorvhex.qobearvpn.model.ServerPolicy
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -129,5 +133,42 @@ class CoreFeaturesTest {
         val capped = assembler.push(0x0000000AL, byteArrayOf(10, 11, 12, 13, 14, 15))
         assertEquals(4, capped)
         assertEquals(0x0000000EL, assembler.rcvNxt)
+    }
+
+    @Test
+    fun collectFirstReachableStopsAfterFiveAndPicksLowestLatency() = runBlocking {
+        // Server timings (delayMs, pingMs): s1..s5 respond quickly (including fake/null sfake),
+        // while s6..s10 are slower so probing must stop once 5 valid pings arrive.
+        val specs = mapOf(
+            "s1" to (40L to 180L),
+            "s_fake" to (10L to null),
+            "s2" to (25L to 95L),
+            "s3" to (35L to 220L),
+            "s4" to (50L to 70L),
+            "s5" to (55L to 140L),
+            "s6" to (400L to 10L),
+            "s7" to (450L to 12L),
+        )
+        val completed = mutableListOf<String>()
+        val firstFive = ServerPolicy.collectFirstReachable(
+            candidates = specs.keys.toList(),
+            targetCount = 5,
+            concurrency = 8,
+            probe = { id ->
+                val (d, ping) = specs.getValue(id)
+                delay(d)
+                synchronized(completed) { completed += id }
+                if (ping != null) {
+                    ProbeResult(ping, 1_000L, "TEST")
+                } else {
+                    ProbeResult(null, 1_000L, "TEST", "FAKE_PING")
+                }
+            },
+        )
+        assertEquals(5, firstFive.size)
+        val best = firstFive.minByOrNull { it.second.millis ?: Long.MAX_VALUE }?.first
+        assertEquals("s4", best)
+        assertFalse("s6" in completed)
+        assertFalse("s7" in completed)
     }
 }

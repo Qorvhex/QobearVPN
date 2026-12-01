@@ -1,5 +1,14 @@
 package com.qorvhex.qobearvpn.model
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
 enum class AuthState { UNKNOWN, ACCEPTED, FAILED }
 
 enum class AccountProvider(val id: String) {
@@ -119,5 +128,57 @@ object ServerPolicy {
             probe.isReachable && (allowStale || (now - probe.checkedAt in 0..PROBE_FRESH_MS))
         }
         return fresh.minByOrNull { it.probe!!.millis!! }
+    }
+
+    /**
+     * Probes [candidates] concurrently and cancels all remaining probes as soon as
+     * [targetCount] servers respond with a reachable ping, returning those first
+     * [targetCount] results (or fewer if the full candidate list finishes first).
+     */
+    suspend fun <T> collectFirstReachable(
+        candidates: List<T>,
+        targetCount: Int = 5,
+        concurrency: Int = 16,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        probe: suspend (T) -> ProbeResult,
+        onEachResult: (T, ProbeResult) -> Unit = { _, _ -> },
+    ): List<Pair<T, ProbeResult>> = coroutineScope {
+        if (candidates.isEmpty() || targetCount <= 0) return@coroutineScope emptyList()
+        val semaphore = Semaphore(concurrency.coerceAtLeast(1))
+        val lock = Any()
+        val reached = ArrayList<Pair<T, ProbeResult>>(targetCount)
+        val doneSignal = CompletableDeferred<Unit>()
+
+        val workers = candidates.map { item ->
+            launch(dispatcher) {
+                semaphore.withPermit {
+                    if (doneSignal.isCompleted) return@withPermit
+                    val res = probe(item)
+                    onEachResult(item, res)
+                    if (res.isReachable && res.millis != null) {
+                        val reachedTarget = synchronized(lock) {
+                            if (reached.size < targetCount) {
+                                reached += item to res
+                                reached.size >= targetCount
+                            } else {
+                                false
+                            }
+                        }
+                        if (reachedTarget) doneSignal.complete(Unit)
+                    }
+                }
+            }
+        }
+        val exhaustWatcher = launch {
+            workers.joinAll()
+            doneSignal.complete(Unit)
+        }
+        try {
+            doneSignal.await()
+        } finally {
+            workers.forEach { it.cancel() }
+            exhaustWatcher.cancel()
+        }
+        synchronized(lock) { reached.toList() }
     }
 }
