@@ -8,12 +8,12 @@ plugins {
 
 fun readVersionCode(): Int {
     val envCode = System.getenv("QOBEAR_VERSION_CODE")?.toIntOrNull()
-    return envCode ?: 100
+    return envCode ?: 110
 }
 
 fun readVersionName(): String {
     val envName = System.getenv("QOBEAR_VERSION_NAME")?.takeIf { it.isNotBlank() }
-    return envName ?: "1.0.0"
+    return envName ?: "1.1.0"
 }
 
 android {

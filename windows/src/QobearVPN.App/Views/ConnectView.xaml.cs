@@ -248,4 +248,50 @@ public partial class ConnectView : System.Windows.Controls.UserControl
     {
         if (_vm != null) _vm.ActiveTab = NavTab.Settings;
     }
+
+    private void OnLayoutSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double w = e.NewSize.Width;
+        bool twoCol = w >= 680;
+        if (twoCol)
+        {
+            ColLeft.MinWidth = 260;
+            ColRight.MinWidth = 320;
+            ColLeft.Width = new GridLength(42, GridUnitType.Star);
+            ColGap.Width = new GridLength(20);
+            ColRight.Width = new GridLength(58, GridUnitType.Star);
+            RowTop.Height = new GridLength(1, GridUnitType.Star);
+            RowGap.Height = new GridLength(0);
+            RowBottom.Height = new GridLength(0);
+            Grid.SetRow(HeroCard, 0);
+            Grid.SetColumn(HeroCard, 0);
+            Grid.SetRow(RightStack, 0);
+            Grid.SetColumn(RightStack, 2);
+            ConnectDial.Width = 236;
+            ConnectDial.Height = 236;
+            LayoutGrid.Margin = new Thickness(24, 18, 24, 24);
+        }
+        else
+        {
+            ColLeft.MinWidth = 0;
+            ColRight.MinWidth = 0;
+            ColLeft.Width = new GridLength(1, GridUnitType.Star);
+            ColGap.Width = new GridLength(0);
+            ColRight.Width = new GridLength(0);
+            RowTop.Height = GridLength.Auto;
+            RowGap.Height = new GridLength(14);
+            RowBottom.Height = GridLength.Auto;
+            Grid.SetRow(HeroCard, 0);
+            Grid.SetColumn(HeroCard, 0);
+            Grid.SetRow(RightStack, 2);
+            Grid.SetColumn(RightStack, 0);
+            double dial = w < 440 ? 184 : 212;
+            ConnectDial.Width = dial;
+            ConnectDial.Height = dial;
+            LayoutGrid.Margin = new Thickness(14, 12, 14, 20);
+        }
+
+        double rightPanelWidth = twoCol ? w * 0.54 : w - 28;
+        NetworkTilesGrid.Columns = rightPanelWidth >= 380 ? 2 : 1;
+    }
 }

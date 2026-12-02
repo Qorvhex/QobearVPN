@@ -20,6 +20,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     public void Bind(MainViewModel vm)
     {
         _vm = vm;
+        vm.AccountSettingsRedirectRequested += () => Dispatcher.BeginInvoke(() => MainScroll.ScrollToTop());
         vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(MainViewModel.Catalog) or nameof(MainViewModel.Settings) or
@@ -356,5 +357,32 @@ public partial class SettingsView : System.Windows.Controls.UserControl
             Process.Start(new ProcessStartInfo("ms-settings:network-proxy") { UseShellExecute = true });
         }
         catch { }
+    }
+
+    private void OnSettingsSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double w = e.NewSize.Width;
+        if (w >= 660)
+        {
+            AccColLeft.Width = new GridLength(1, GridUnitType.Star);
+            AccColGap.Width = new GridLength(16);
+            AccColRight.Width = new GridLength(1, GridUnitType.Star);
+            AccRowGap.Height = new GridLength(0);
+            Grid.SetRow(ProtonSectionPanel, 0);
+            Grid.SetColumn(ProtonSectionPanel, 2);
+            RootPanel.Margin = new Thickness(24, 18, 24, 28);
+        }
+        else
+        {
+            AccColLeft.Width = new GridLength(1, GridUnitType.Star);
+            AccColGap.Width = new GridLength(0);
+            AccColRight.Width = new GridLength(0);
+            AccRowGap.Height = new GridLength(14);
+            Grid.SetRow(ProtonSectionPanel, 2);
+            Grid.SetColumn(ProtonSectionPanel, 0);
+            RootPanel.Margin = new Thickness(14, 14, 14, 24);
+        }
+
+        BypassRegionButtons.Columns = w >= 660 ? 4 : (w >= 410 ? 2 : 1);
     }
 }

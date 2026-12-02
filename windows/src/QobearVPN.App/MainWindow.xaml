@@ -4,7 +4,7 @@
         xmlns:views="clr-namespace:QobearVPN.App.Views"
         Title="QobearVPN"
         Width="1060" Height="720"
-        MinWidth="900" MinHeight="620"
+        MinWidth="560" MinHeight="480"
         WindowStartupLocation="CenterScreen"
         AllowDrop="True"
         Background="{DynamicResource BgCanvasBrush}"
@@ -29,13 +29,13 @@
         <!-- Desktop Workspace Shell -->
         <Grid x:Name="DesktopShell" Visibility="Collapsed">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="228" />
+                <ColumnDefinition x:Name="SidebarCol" Width="228" />
                 <ColumnDefinition Width="1" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
             <!-- Sidebar -->
-            <Border Grid.Column="0" Background="{DynamicResource SurfaceCardBrush}" Padding="14,18,14,14">
+            <Border x:Name="SidebarPanel" Grid.Column="0" Background="{DynamicResource SurfaceCardBrush}" Padding="14,18,14,14">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -48,12 +48,15 @@
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse x:Name="SidebarDot" Width="10" Height="10" Fill="{DynamicResource NothingRedBrush}" VerticalAlignment="Center" />
                             <TextBlock Text="QOBEAR"
+                                       FlowDirection="LeftToRight"
                                        FontFamily="{StaticResource DotMatrixFont}"
                                        FontSize="20"
                                        Margin="10,0,0,0"
                                        Foreground="{DynamicResource TextPrimaryBrush}" />
                         </StackPanel>
-                        <TextBlock Text="WINDOWS · WINTUN"
+                        <TextBlock Text="WINDOWS · WINTUN · v1.1.0"
+                                   FlowDirection="LeftToRight"
+                                   HorizontalAlignment="Left"
                                    FontFamily="{StaticResource SpaceMonoFont}"
                                    FontSize="10"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
@@ -74,13 +77,14 @@
                         <Border Style="{StaticResource ElevatedCardStyle}" Padding="10,9" Margin="0,0,0,8">
                             <StackPanel>
                                 <TextBlock x:Name="SidebarServiceStatus" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                <TextBlock x:Name="SidebarModeSummary" FontFamily="{StaticResource SpaceMonoFont}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="SidebarModeSummary" FlowDirection="LeftToRight" HorizontalAlignment="Left" FontFamily="{StaticResource SpaceMonoFont}" FontSize="10" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                         </Border>
 
                         <Button x:Name="TelegramBtn"
                                 Style="{StaticResource NothingSecondaryButton}"
                                 HorizontalAlignment="Stretch"
+                                FlowDirection="LeftToRight"
                                 Content="✈ @Qorvhex_Channel"
                                 FontFamily="{StaticResource SpaceMonoFont}"
                                 FontSize="11"

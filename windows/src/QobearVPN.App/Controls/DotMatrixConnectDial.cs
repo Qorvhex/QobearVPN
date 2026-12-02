@@ -69,6 +69,7 @@ public sealed class DotMatrixConnectDial : FrameworkElement
 
     public DotMatrixConnectDial()
     {
+        FlowDirection = System.Windows.FlowDirection.LeftToRight;
         Width = 236;
         Height = 236;
         Cursor = System.Windows.Input.Cursors.Hand;

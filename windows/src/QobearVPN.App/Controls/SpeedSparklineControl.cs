@@ -9,6 +9,11 @@ namespace QobearVPN.App.Controls;
 
 public sealed class SpeedSparklineControl : FrameworkElement
 {
+    public SpeedSparklineControl()
+    {
+        FlowDirection = System.Windows.FlowDirection.LeftToRight;
+    }
+
     public static readonly DependencyProperty SamplesProperty = DependencyProperty.Register(
         nameof(Samples), typeof(IReadOnlyList<TrafficSample>), typeof(SpeedSparklineControl),
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));

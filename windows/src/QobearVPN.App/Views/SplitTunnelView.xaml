@@ -13,7 +13,7 @@
 
         <TextBlock x:Name="TitleText" Grid.Row="0" FontSize="22" FontWeight="Bold" Margin="0,0,0,12" />
 
-        <Border Grid.Row="1" Background="{DynamicResource SurfaceCardBrush}" BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="999" Padding="4" Margin="0,0,0,10">
+        <Border Grid.Row="1" Background="{DynamicResource SurfaceCardBrush}" BorderBrush="{DynamicResource BorderHairlineBrush}" BorderThickness="1" CornerRadius="14" Padding="4" Margin="0,0,0,10">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
@@ -63,6 +63,7 @@
                      Background="Transparent"
                      BorderThickness="0"
                      HorizontalContentAlignment="Stretch"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      Visibility="Collapsed">
                 <ListBox.ItemContainerStyle>
                     <Style TargetType="ListBoxItem">
@@ -88,7 +89,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="{Binding KindTag}" FontFamily="{StaticResource SpaceMonoFont}" FontSize="10" Foreground="{DynamicResource NothingRedBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                                <TextBlock Grid.Column="1" Text="{Binding Rule}" FontFamily="{StaticResource SpaceMonoFont}" FontSize="13" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="{Binding Rule}" FlowDirection="LeftToRight" HorizontalAlignment="Left" FontFamily="{StaticResource SpaceMonoFont}" FontSize="13" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
                                 <Button Grid.Column="2" Content="✕" Style="{StaticResource NothingSecondaryButton}" MinHeight="30" Width="32" Padding="0" Click="OnDeleteRuleClick" />
                             </Grid>
                         </Border>

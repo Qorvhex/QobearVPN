@@ -8,6 +8,7 @@
     <RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
     <AssemblyName>QobearVPN.Core</AssemblyName>
     <RootNamespace>QobearVPN.Core</RootNamespace>
+    <Version>1.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>

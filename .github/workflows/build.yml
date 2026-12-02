@@ -88,9 +88,9 @@ jobs:
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="$TAG_VER"
           else
-            VER="1.0.${GITHUB_RUN_NUMBER}"
+            VER="1.1.0"
           fi
-          CODE=$((100 + GITHUB_RUN_NUMBER))
+          CODE=$((1100 + GITHUB_RUN_NUMBER))
           echo "version_name=$VER" >> "$GITHUB_OUTPUT"
           echo "version_code=$CODE" >> "$GITHUB_OUTPUT"
 

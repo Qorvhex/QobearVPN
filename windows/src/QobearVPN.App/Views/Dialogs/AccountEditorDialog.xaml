@@ -43,21 +43,15 @@
                     Margin="0,0,0,14"
                     Click="OnOpenGuideClick" />
 
-            <StackPanel x:Name="VerifyingPanel" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,12" Visibility="Collapsed">
-                <TextBlock x:Name="VerifyingText" Foreground="{DynamicResource StatusWarningBrush}" FontSize="12" FontWeight="SemiBold" />
-            </StackPanel>
-
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <Button x:Name="CancelBtn" Grid.Column="0" Style="{StaticResource NothingSecondaryButton}" Click="OnCancelClick" />
-                <Button x:Name="SaveUnverifiedBtn" Grid.Column="2" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,0" Click="OnSaveUnverifiedClick" Visibility="Collapsed" />
-                <Button x:Name="VerifySaveBtn" Grid.Column="3" Style="{StaticResource NothingPrimaryButton}" Click="OnVerifyAndSaveClick" />
+                <Button x:Name="SaveBtn" Grid.Column="2" Style="{StaticResource NothingPrimaryButton}" Click="OnSaveClick" />
             </Grid>
         </StackPanel>
     </Border>

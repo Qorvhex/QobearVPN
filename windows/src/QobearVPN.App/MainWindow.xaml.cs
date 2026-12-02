@@ -65,6 +65,7 @@ public partial class MainWindow : Window
         vm.AttachTray(_tray);
 
         PreviewKeyDown += OnWindowKeyDown;
+        SizeChanged += OnShellSizeChanged;
         DragEnter += OnWindowDragEnter;
         DragLeave += OnWindowDragLeave;
         DragOver += OnWindowDragOver;
@@ -207,11 +208,29 @@ public partial class MainWindow : Window
     private void ApplyNavButton(System.Windows.Controls.Button btn, string label, bool active)
     {
         btn.Content = label;
-        btn.Style = (Style)FindResource(active ? "NothingPrimaryButton" : "NothingSecondaryButton");
+        btn.Style = (Style)FindResource(active ? "NothingNavActiveButton" : "NothingNavButton");
         btn.HorizontalContentAlignment = System.Windows.HorizontalAlignment.Left;
         btn.HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch;
-        btn.MinHeight = 42;
-        btn.Padding = new Thickness(16, 8, 16, 8);
+    }
+
+    private void OnShellSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double w = e.NewSize.Width;
+        if (w < 720)
+        {
+            SidebarCol.Width = new GridLength(156);
+            SidebarPanel.Padding = new Thickness(10, 14, 10, 12);
+        }
+        else if (w < 900)
+        {
+            SidebarCol.Width = new GridLength(192);
+            SidebarPanel.Padding = new Thickness(12, 16, 12, 14);
+        }
+        else
+        {
+            SidebarCol.Width = new GridLength(228);
+            SidebarPanel.Padding = new Thickness(14, 18, 14, 14);
+        }
     }
 
     private void OnWindowKeyDown(object sender, System.Windows.Input.KeyEventArgs e)

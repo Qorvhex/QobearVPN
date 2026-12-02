@@ -41,6 +41,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private CancellationTokenSource? _bannerCts;
     private long _activeProbeToken;
     private string? _lastConnectedProbeKey;
+    private bool _redirectedForCurrentError;
     private TrayIconService? _trayService;
 
     private QobearCatalog _catalog;
@@ -204,6 +205,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         if (conn.Phase == ConnectionPhase.Connected && conn.ProfileId != null && conn.ConnectedAt.HasValue)
         {
+            _redirectedForCurrentError = false;
             var key = $"{conn.ProfileId}:{conn.ConnectedAt.Value}";
             if (_lastConnectedProbeKey != key)
             {
@@ -214,9 +216,17 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
         else if (conn.Phase == ConnectionPhase.Error && conn.Error is "AUTH_FAILED" or "PROTON_AUTH_FAILED")
         {
-            ShowBanner(conn.Error);
-            ActiveTab = NavTab.Settings;
-            AccountSettingsRedirectRequested?.Invoke();
+            if (!_redirectedForCurrentError)
+            {
+                _redirectedForCurrentError = true;
+                ShowBanner(conn.Error);
+                ActiveTab = NavTab.Settings;
+                AccountSettingsRedirectRequested?.Invoke();
+            }
+        }
+        else
+        {
+            _redirectedForCurrentError = false;
         }
     }
 
@@ -311,7 +321,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             _repo.SelectAccount(acc.Id);
             if (Connection.Error is "AUTH_FAILED" or "ACCOUNT_REQUIRED" or "PROTON_AUTH_FAILED" or "PROTON_ACCOUNT_REQUIRED")
                 ClearError();
-            ShowBanner(verifyOnline ? "ACCOUNT_VERIFIED" : "ACCOUNT_SAVED_UNVERIFIED");
+            ShowBanner(verifyOnline ? "ACCOUNT_VERIFIED" : "ACCOUNT_SAVED");
             return null;
         }
         catch (Exception ex)

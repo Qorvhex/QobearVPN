@@ -33,10 +33,8 @@ public partial class AccountEditorDialog : Window
         UserLabel.Text = _provider == AccountProvider.Proton ? s.ProtonUsernameLabel : s.UsernameLabel;
         PassLabel.Text = _provider == AccountProvider.Proton ? s.ProtonPasswordLabel : s.PasswordLabel;
         GuideBtn.Content = _provider == AccountProvider.Proton ? s.ProtonGuideButton : s.TbGuideButton;
-        VerifyingText.Text = s.VerifyingAccount;
         CancelBtn.Content = s.CancelAction;
-        SaveUnverifiedBtn.Content = s.SaveWithoutVerify;
-        VerifySaveBtn.Content = s.VerifyAndSave;
+        SaveBtn.Content = s.SaveAction;
 
         if (existing != null) UserBox.Text = existing.Username;
 
@@ -52,8 +50,7 @@ public partial class AccountEditorDialog : Window
     private void UpdateButtons()
     {
         bool valid = !string.IsNullOrWhiteSpace(UserBox.Text) && !string.IsNullOrEmpty(CurrentPassword);
-        VerifySaveBtn.IsEnabled = !_busy && valid;
-        SaveUnverifiedBtn.IsEnabled = !_busy && valid;
+        SaveBtn.IsEnabled = !_busy && valid;
         CancelBtn.IsEnabled = !_busy;
         GuideBtn.IsEnabled = !_busy;
         UserBox.IsEnabled = !_busy;
@@ -81,14 +78,12 @@ public partial class AccountEditorDialog : Window
     private void OnOpenGuideClick(object sender, RoutedEventArgs e) => _onOpenGuide(_provider);
     private void OnCancelClick(object sender, RoutedEventArgs e) => Close();
 
-    private void OnVerifyAndSaveClick(object sender, RoutedEventArgs e) => _ = SubmitAsync(verifyOnline: true);
-    private void OnSaveUnverifiedClick(object sender, RoutedEventArgs e) => _ = SubmitAsync(verifyOnline: false);
+    private void OnSaveClick(object sender, RoutedEventArgs e) => _ = SubmitAsync();
 
-    private async Task SubmitAsync(bool verifyOnline)
+    private async Task SubmitAsync()
     {
         _busy = true;
         ErrorText.Visibility = Visibility.Collapsed;
-        VerifyingPanel.Visibility = verifyOnline ? Visibility.Visible : Visibility.Collapsed;
         UpdateButtons();
 
         var err = await _vm.SaveAccountAsync(
@@ -96,10 +91,9 @@ public partial class AccountEditorDialog : Window
             _provider,
             UserBox.Text.Trim(),
             CurrentPassword,
-            verifyOnline);
+            verifyOnline: false);
 
         _busy = false;
-        VerifyingPanel.Visibility = Visibility.Collapsed;
 
         if (err == null)
         {
@@ -108,23 +102,8 @@ public partial class AccountEditorDialog : Window
             return;
         }
 
-        var s = _vm.Strings;
-        if (err == "VERIFY_AUTH_FAILED")
-        {
-            ErrorText.Text = s.AccountVerifyInvalid;
-            ErrorText.Visibility = Visibility.Visible;
-        }
-        else if (err.StartsWith("VERIFY_NETWORK:", StringComparison.Ordinal))
-        {
-            ErrorText.Text = s.AccountVerifyNetworkErr(err["VERIFY_NETWORK:".Length..]);
-            ErrorText.Visibility = Visibility.Visible;
-            SaveUnverifiedBtn.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            ErrorText.Text = s.BannerText(err);
-            ErrorText.Visibility = Visibility.Visible;
-        }
+        ErrorText.Text = _vm.Strings.BannerText(err);
+        ErrorText.Visibility = Visibility.Visible;
         UpdateButtons();
     }
 }

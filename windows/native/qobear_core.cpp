@@ -392,9 +392,16 @@ public:
         }
         if (probeMode || verifyMode) return;
         auto stats = tun_stats();
+        long long outBytes = stats.bytesOut;
+        long long inBytes = stats.bytesIn;
+        if (outBytes <= 0 && inBytes <= 0) {
+            auto tr = transport_stats();
+            outBytes = tr.bytesOut;
+            inBytes = tr.bytesIn;
+        }
         std::lock_guard<std::mutex> lk(cbMutex);
         if (callbacks.on_traffic) {
-            callbacks.on_traffic(callbacks.ctx, static_cast<int64_t>(stats.bytesOut), static_cast<int64_t>(stats.bytesIn));
+            callbacks.on_traffic(callbacks.ctx, static_cast<int64_t>(outBytes), static_cast<int64_t>(inBytes));
         }
     }
 };
@@ -565,6 +572,7 @@ QOBEAR_API int32_t __stdcall qobear_client_connect(
     try {
         auto config = qobear::make_openvpn_config(ovpn_utf8);
         config.wintun = true;
+        config.clockTickMS = 1000;
         config.allowLocalDnsResolvers = client->proxyMode;
         auto evaluation = client->eval_config(config);
         if (evaluation.error) {

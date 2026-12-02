@@ -9,19 +9,17 @@
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-
-            <TextBlock x:Name="TitleText" Grid.Column="0" FontSize="22" FontWeight="Bold" VerticalAlignment="Center" />
-            <Button x:Name="ErrorsOnlyBtn" Grid.Column="1" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,0" Click="OnToggleErrorsOnly" />
-            <Button x:Name="CopyBtn" Grid.Column="2" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,0" Click="OnCopyClick" />
-            <Button x:Name="ExportBtn" Grid.Column="3" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,0" Click="OnExportClick" />
-            <Button x:Name="ClearBtn" Grid.Column="4" Style="{StaticResource NothingSecondaryButton}" Click="OnClearClick" />
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock x:Name="TitleText" Grid.Row="0" FontSize="20" FontWeight="Bold" TextTrimming="CharacterEllipsis" Margin="0,0,0,10" />
+            <WrapPanel Grid.Row="1" Orientation="Horizontal">
+                <Button x:Name="ErrorsOnlyBtn" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,6" Click="OnToggleErrorsOnly" />
+                <Button x:Name="CopyBtn" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,6" Click="OnCopyClick" />
+                <Button x:Name="ExportBtn" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,6" Click="OnExportClick" />
+                <Button x:Name="ClearBtn" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,0,6" Click="OnClearClick" />
+            </WrapPanel>
         </Grid>
 
         <Grid Grid.Row="1" Margin="0,0,0,10">
@@ -34,6 +32,7 @@
                  Background="Transparent"
                  BorderThickness="0"
                  HorizontalContentAlignment="Stretch"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  FlowDirection="LeftToRight"
                  VirtualizingPanel.IsVirtualizing="True"
                  VirtualizingPanel.VirtualizationMode="Recycling">
@@ -56,7 +55,7 @@
                     <Border Padding="12,8" CornerRadius="10" BorderThickness="1" Background="{DynamicResource SurfaceCardBrush}" BorderBrush="{Binding BorderBrush}">
                         <StackPanel>
                             <TextBlock Text="{Binding Header}" FontFamily="{StaticResource SpaceMonoFont}" FontSize="10" Foreground="{Binding HeaderBrush}" />
-                            <TextBlock Text="{Binding Message}" FontFamily="{StaticResource SpaceMonoFont}" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            <TextBlock Text="{Binding Message}" FontFamily="{StaticResource SpaceMonoFont}" FontSize="11.5" Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
                         </StackPanel>
                     </Border>
                 </DataTemplate>

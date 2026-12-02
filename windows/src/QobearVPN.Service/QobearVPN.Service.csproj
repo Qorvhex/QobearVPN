@@ -8,6 +8,7 @@
     <RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
     <AssemblyName>QobearVPN.Service</AssemblyName>
     <RootNamespace>QobearVPN.Service</RootNamespace>
+    <Version>1.1.0</Version>
     <ApplicationIcon>..\QobearVPN.App\Assets\qobear.ico</ApplicationIcon>
   </PropertyGroup>
 
