@@ -60,6 +60,11 @@ jobs:
           python scripts/fetch_openvpn_deps.py
           python scripts/fetch_wintun.py
 
+      - name: Configure MSVC + Windows SDK environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Build native Windows OpenVPN 3 DLL and run profile check
         shell: pwsh
         run: |
@@ -68,15 +73,27 @@ jobs:
           & "$vcpkgRoot\vcpkg.exe" install tap-windows6:x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $vcpkgInclude = "$vcpkgRoot\installed\x64-windows\include"
-          cmake -S desktop/src/main/cpp -B build/win-native -A x64 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" "-DVCPKG_INCLUDE_DIR=$vcpkgInclude"
+          $clangCandidates = @(
+            (Resolve-Path "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\Llvm\x64\bin\clang-cl.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path)
+            "C:\Program Files\LLVM\bin\clang-cl.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          $clangCl = $clangCandidates | Select-Object -First 1
+          if (-not $clangCl) {
+            $cmd = Get-Command clang-cl -ErrorAction SilentlyContinue
+            if ($cmd) { $clangCl = $cmd.Source }
+          }
+          if (-not $clangCl) { throw "clang-cl.exe not found on runner" }
+          $clangClCmake = $clangCl -replace '\\', '/'
+          Write-Host "Using clang-cl: $clangClCmake"
+          cmake -S desktop/src/main/cpp -B build/win-native -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$clangClCmake" "-DCMAKE_CXX_COMPILER=$clangClCmake" "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" "-DVCPKG_INCLUDE_DIR=$vcpkgInclude"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build/win-native --config Release --parallel
+          cmake --build build/win-native --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $ovpnFiles = @(
             Get-ChildItem app/src/main/assets/profiles/*.ovpn | Select-Object -ExpandProperty FullName
             Get-ChildItem app/src/main/assets/proton_profiles/*.ovpn | Select-Object -ExpandProperty FullName
           )
-          & build/win-native/Release/qobear_profile_check.exe @ovpnFiles
+          & build/win-native/qobear_profile_check.exe @ovpnFiles
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Stage Windows native DLLs (qobearopenvpn.dll + wintun.dll)
@@ -84,7 +101,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path desktop/native-libs/windows | Out-Null
-          Copy-Item -Force build/win-native/Release/qobearopenvpn.dll desktop/native-libs/windows/qobearopenvpn.dll
+          Copy-Item -Force build/win-native/qobearopenvpn.dll desktop/native-libs/windows/qobearopenvpn.dll
           Copy-Item -Force third_party/wintun/wintun/bin/amd64/wintun.dll desktop/native-libs/windows/wintun.dll
           Get-ChildItem desktop/native-libs/windows/
 
