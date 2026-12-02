@@ -235,7 +235,7 @@ public static class OpenVpnLatency
             }
             catch
             {
-                return (ipStr, new Handshake(null, false));
+                return (ipStr, hs: new Handshake(null, false));
             }
         }).ToArray();
 

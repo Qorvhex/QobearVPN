@@ -114,11 +114,13 @@ jobs:
           "version_name=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "msi_version=$cleanMsi" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-      - name: Restore & Run .NET Windows Core Unit Tests
+      - name: Build Solution & Run .NET Windows Core Unit Tests
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          dotnet test windows/QobearVPN.sln -c Release -p:Platform=x64 --verbosity normal
+          dotnet build windows/QobearVPN.sln -c Release -p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet test windows/QobearVPN.sln -c Release -p:Platform=x64 --no-build --verbosity normal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Publish Native Windows App & Service (win-x64 self-contained)
