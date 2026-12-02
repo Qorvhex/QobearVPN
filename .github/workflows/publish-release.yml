@@ -1,0 +1,185 @@
+name: Publish Latest Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Release version (leave empty to auto-detect from app/build.gradle.kts)"
+        required: false
+        default: ""
+      draft:
+        description: "Create release as a draft"
+        type: boolean
+        required: false
+        default: false
+      prerelease:
+        description: "Mark release as a pre-release"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    name: Collect Latest Builds & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: meta
+        shell: bash
+        run: |
+          INPUT_VER="${{ inputs.version_name }}"
+          INPUT_VER="${INPUT_VER#v}"
+          if [ -n "$INPUT_VER" ]; then
+            VER="$INPUT_VER"
+          else
+            VER=$(grep -oE 'envName \?: "[0-9]+\.[0-9]+\.[0-9]+[^"]*"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+            VER="${VER:-1.1.0}"
+          fi
+          echo "version_name=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag_name=v$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Download & extract latest Android and Windows build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          RAW_DIR="${{ runner.temp }}/raw-artifacts"
+          mkdir -p "$RAW_DIR/android" "$RAW_DIR/windows" dist
+
+          ANDROID_RUN_ID=$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow "build.yml" \
+            --branch "$BRANCH" \
+            --status success \
+            --limit 1 \
+            --json databaseId \
+            --jq '.[0].databaseId // empty')
+
+          if [ -z "$ANDROID_RUN_ID" ]; then
+            echo "::error::No successful Android build found for branch '$BRANCH' in build.yml."
+            exit 1
+          fi
+
+          WINDOWS_RUN_ID=$(gh run list \
+            --repo "$GITHUB_REPOSITORY" \
+            --workflow "build-windows.yml" \
+            --branch "$BRANCH" \
+            --status success \
+            --limit 1 \
+            --json databaseId \
+            --jq '.[0].databaseId // empty')
+
+          if [ -z "$WINDOWS_RUN_ID" ]; then
+            echo "::error::No successful Windows build found for branch '$BRANCH' in build-windows.yml."
+            exit 1
+          fi
+
+          echo "Using Android run ID: $ANDROID_RUN_ID"
+          echo "Using Windows run ID: $WINDOWS_RUN_ID"
+
+          gh run download "$ANDROID_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir "$RAW_DIR/android"
+          gh run download "$WINDOWS_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir "$RAW_DIR/windows"
+
+          while IFS= read -r -d '' zipfile; do
+            echo "Extracting nested archive: $zipfile"
+            unzip -o "$zipfile" -d "${zipfile%.zip}"
+            rm -f "$zipfile"
+          done < <(find "$RAW_DIR" -type f -name '*.zip' -print0)
+
+          while IFS= read -r -d '' file; do
+            base="$(basename "$file")"
+            cp -f "$file" "dist/$base"
+          done < <(find "$RAW_DIR" -type f -print0)
+
+          if [ -z "$(ls -A dist)" ]; then
+            echo "::error::No release assets found after extracting artifacts."
+            exit 1
+          fi
+
+          echo "Prepared unzipped release assets:"
+          ls -lh dist/
+
+      - name: Prepare release notes
+        shell: bash
+        run: |
+          cat <<'EOF' > "${{ runner.temp }}/release-notes.md"
+          <div dir="rtl">
+
+          # 🚀 انتشار نسخه 1.1.0 از QobearVPN
+
+          در نسخه **1.1.0** علاوه بر انتشار **نسخه رسمی و بومی ویندوز**، قابلیت‌های بزرگی مثل پشتیبانی از **Proton VPN**، **حالت پروکسی (SOCKS5 + HTTP)**، **مسدودساز تبلیغات (AdBlock)** و **تشخیص پینگ فیک** به برنامه اضافه شده‌اند.
+
+          ---
+
+          ## 💻 نسخه جدید ویندوز (Windows)
+
+          * **اپلیکیشن بومی ویندوز (۳۲ بیتی و ۶۴ بیتی):** ارائه فایل نصاب رسمی (`.msi`) با طراحی هماهنگ، سرویس پس‌زمینه اختصاصی و پشتیبانی کامل از زبان فارسی (راست‌چین) و انگلیسی و تم‌های تیره، روشن و هماهنگ با سیستم.
+          * **یکپارچه‌سازی با ویندوز:**
+            * آیکون نوار وظیفه (System Tray) برای اتصال و قطع سریع و تغییر کشور بایپس.
+            * امکان اجرا همراه با روشن شدن ویندوز، اتصال خودکار در شروع برنامه و کوچک شدن در نوار وظیفه هنگام بستن پنجره.
+            * تنظیم خودکار پروکسی ویندوز در حالت پروکسی، به همراه دکمه دسترسی سریع به تنظیمات پروکسی ویندوز و دکمه **بازنشانی شبکه** برای رفع مشکلات احتمالی اتصال.
+          * **افزودن آسان پروفایل‌ها:** پشتیبانی از کشیدن و رها کردن (Drag & Drop) فایل‌های `.ovpn` و `.zip` روی پنجره برنامه.
+          * **اسپلیت تانلینگ ویندوز:** امکان تعیین استثنا یا عبور اختصاصی ترافیک بر اساس آی‌پی، رنج شبکه و دامنه (مثلاً `*.ir`).
+          * **نمودار زنده سرعت:** نمایش نمودار لحظه‌ای سرعت دانلود و آپلود در صفحه اصلی.
+
+          ---
+
+          ## 🛡️ پشتیبانی از Proton VPN و مدیریت حساب‌ها
+
+          * **۱۱۸ سرور رایگان آماده Proton VPN:** اضافه شدن سرورهای رایگان پروتون در ۱۰ کشور (هلند، آمریکا، کانادا، سنگاپور، ژاپن، مکزیک، رومانی، سوئیس، نروژ و لهستان) در کنار ۴۷ سرور TunnelBear.
+          * **مدیریت مجزای اکانت‌ها:** بخش جداگانه در تنظیمات برای ثبت و مدیریت حساب Proton VPN در کنار TunnelBear بدون تداخل اطلاعات.
+          * **تایید آنلاین حساب هنگام ثبت:** بررسی واقعی نام کاربری و رمز عبور پیش از ذخیره حساب (همراه با گزینه ذخیره موقت در صورت قطعی یا محدودیت شبکه) و نمایش خطای دقیق در صورت اشتباه بودن اطلاعات.
+          * **راهنمای گام‌به‌گام درون‌برنامه‌ای:** آموزش کامل و قدم‌به‌گام نحوه ساخت اکانت رایگان و پیدا کردن نام کاربری و رمز عبور اتصال برای هر دو سرویس TunnelBear و Proton VPN همراه با لینک مستقیم ورود به سایت.
+
+          ---
+
+          ## 🔀 حالت پروکسی محلی و مسدودساز تبلیغات
+
+          * **حالت پروکسی هم‌زمان (SOCKS5 + HTTP):** امکان جابه‌جایی بین حالت **VPN تمام دستگاه** و حالت **پروکسی محلی** (`127.0.0.1:10808` به‌صورت پیش‌فرض) برای استفاده در مرورگرها یا برنامه‌های خاص بدون روشن کردن VPN سراسری.
+          * **تغییر دلخواه پورت پروکسی:** امکان تنظیم پورت اختصاصی برای پروکسی محلی در بخش تنظیمات.
+          * **مسدودساز تبلیغات (AdBlock):** گزینه جدید در تنظیمات برای مسدود کردن تبلیغات و ردیاب‌ها در هر دو حالت VPN و پروکسی.
+
+          ---
+
+          ## 🌍 بهبود انتخاب سرورها و تشخیص پینگ فیک
+
+          * **تشخیص پینگ فیک (Fake-Ping Detection):** شناسایی سرورهایی که پاسخ واقعی اتصال نمی‌دهند و علامت‌گذاری دقیق آن‌ها به‌عنوان غیرقابل‌دسترس تا فریب پینگ‌های جعلی را نخورید.
+          * **سریع‌ترین سرور (خودکار) هوشمندانه‌تر:** با انتخاب این گزینه، در هر بار اتصال از سرورها تست گرفته می‌شود و به محض پاسخ واقعی ۵ سرور، اتصال بلافاصله روی کم‌تأخیرترین آن‌ها برقرار می‌شود.
+          * **فیلترها و دسته‌بندی‌های جدید:** دسته‌بندی سرورها در تب‌های **همه**، **برگزیده‌ها**، **تانل‌بر**، **پروتون** و **شخصی** (با به خاطر سپردن آخرین تب انتخاب‌شده)، به همراه فیلتر **فقط سالم‌ها** و مرتب‌سازی **سریع‌ترین**.
+          * **جستجوی بهتر:** امکان جستجو بر اساس نام کشور، نام سرور و کد کشور.
+          * **حذف دسته‌ای سرورهای شخصی:** امکان انتخاب هم‌زمان چندین پروفایل شخصی (`.ovpn`) و حذف گروهی آن‌ها.
+
+          ---
+
+          ## ✨ بهبود رابط کاربری و پایداری (اندروید و ویندوز)
+
+          * **ورود سریع‌تر به برنامه:** کوتاه‌تر شدن و ساده‌سازی صفحه شروع اولیه (بدون اجبار به وارد کردن حساب کاربری در ابتدا).
+          * **نمایش وضعیت حالت اتصال در صفحه اصلی:** نمایش واضح حالت فعال (VPN یا آدرس پروکسی محلی) در صفحه اصلی.
+          * **ارتقای کاشی تنظیمات سریع اندروید (Quick Settings Tile):** پشتیبانی از اتصال در حالت پروکسی و حالت سریع‌ترین سرور خودکار، به همراه باز شدن تنظیمات هنگام نگه داشتن آیکون کاشی.
+          * **بهبود صفحه گزارش‌ها (Logs):** بازطراحی دکمه‌های کپی و پاک کردن گزارش‌ها در اندروید برای دسترسی ساده‌تر.
+          * **پایداری و ضدسانسور:** بهبود عملکرد هسته ضدسانسور (DPI Bypass)، مسیرهای بایپس کشوری، اتصال مجدد خودکار هنگام تغییر شبکه و رفع خطاهای جزئی نسخه قبل.
+
+          </div>
+          EOF
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: QobearVPN ${{ steps.meta.outputs.tag_name }}
+          target_commitish: ${{ github.sha }}
+          body_path: ${{ runner.temp }}/release-notes.md
+          draft: ${{ inputs.draft }}
+          prerelease: ${{ inputs.prerelease }}
+          make_latest: true
+          files: dist/*
