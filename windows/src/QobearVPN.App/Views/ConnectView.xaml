@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:QobearVPN.App.Controls">
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <Grid x:Name="LayoutGrid" Margin="24,18,24,24" MaxWidth="1120" SizeChanged="OnLayoutSizeChanged">
+        <Grid x:Name="LayoutGrid" Margin="20,16,20,24" MaxWidth="1120">
             <Grid.RowDefinitions>
                 <RowDefinition x:Name="RowTop" Height="*" />
                 <RowDefinition x:Name="RowGap" Height="0" />

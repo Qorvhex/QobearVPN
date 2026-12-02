@@ -976,7 +976,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public async Task ShutdownAsync()
     {
         CancelProbes();
-        await _pipeClient.ShutdownHelperIfActiveAsync().ConfigureAwait(false);
+        await _pipeClient.ShutdownAndDisconnectAsync().ConfigureAwait(false);
     }
 
     private static void Dispatch(Action action)

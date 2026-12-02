@@ -111,7 +111,9 @@ public partial class MainWindow : Window
 
     public void ForceExitApplication()
     {
+        if (_explicitExit) return;
         _explicitExit = true;
+        try { Hide(); } catch { }
         _ = ExitAsync();
     }
 
@@ -253,25 +255,13 @@ public partial class MainWindow : Window
     private void OnShellSizeChanged(object sender, SizeChangedEventArgs e)
     {
         double w = e.NewSize.Width;
-        int tier = w < 720 ? 0 : (w < 900 ? 1 : 2);
+        int tier = _sidebarTier == 1
+            ? (w < 740 ? 0 : 1)
+            : (w >= 820 ? 1 : 0);
         if (tier == _sidebarTier) return;
         _sidebarTier = tier;
 
-        if (tier == 0)
-        {
-            SidebarCol.Width = new GridLength(156);
-            SidebarPanel.Padding = new Thickness(10, 14, 10, 12);
-        }
-        else if (tier == 1)
-        {
-            SidebarCol.Width = new GridLength(192);
-            SidebarPanel.Padding = new Thickness(12, 16, 12, 14);
-        }
-        else
-        {
-            SidebarCol.Width = new GridLength(228);
-            SidebarPanel.Padding = new Thickness(14, 18, 14, 14);
-        }
+        SidebarCol.Width = new GridLength(tier == 0 ? 172 : 224);
     }
 
     private void OnWindowKeyDown(object sender, System.Windows.Input.KeyEventArgs e)

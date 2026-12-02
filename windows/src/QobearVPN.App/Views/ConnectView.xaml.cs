@@ -20,6 +20,7 @@ public partial class ConnectView : System.Windows.Controls.UserControl
         InitializeComponent();
         _stopwatchTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _stopwatchTimer.Tick += (_, _) => UpdateStopwatch();
+        SizeChanged += (_, e) => ApplyResponsiveLayout(e.NewSize.Width);
     }
 
     public void Bind(MainViewModel vm)
@@ -251,18 +252,20 @@ public partial class ConnectView : System.Windows.Controls.UserControl
         if (_vm != null) _vm.ActiveTab = NavTab.Settings;
     }
 
-    private void OnLayoutSizeChanged(object sender, SizeChangedEventArgs e)
+    private void ApplyResponsiveLayout(double w)
     {
-        double w = e.NewSize.Width;
-        bool twoCol = w >= 680;
-        int tier = twoCol ? 2 : (w < 440 ? 0 : 1);
+        if (w <= 0) return;
+
+        // Hysteresis prevents any boundary jitter while dragging
+        bool twoCol = _layoutTier == 2 ? w >= 650 : w >= 710;
+        int tier = twoCol ? 2 : (w < 430 ? 0 : 1);
         if (tier != _layoutTier)
         {
             _layoutTier = tier;
             if (twoCol)
             {
-                ColLeft.MinWidth = 260;
-                ColRight.MinWidth = 320;
+                ColLeft.MinWidth = 240;
+                ColRight.MinWidth = 300;
                 ColLeft.Width = new GridLength(42, GridUnitType.Star);
                 ColGap.Width = new GridLength(20);
                 ColRight.Width = new GridLength(58, GridUnitType.Star);
@@ -275,7 +278,6 @@ public partial class ConnectView : System.Windows.Controls.UserControl
                 Grid.SetColumn(RightStack, 2);
                 ConnectDial.Width = 236;
                 ConnectDial.Height = 236;
-                LayoutGrid.Margin = new Thickness(24, 18, 24, 24);
             }
             else
             {
@@ -294,12 +296,13 @@ public partial class ConnectView : System.Windows.Controls.UserControl
                 double dial = tier == 0 ? 184 : 212;
                 ConnectDial.Width = dial;
                 ConnectDial.Height = dial;
-                LayoutGrid.Margin = new Thickness(14, 12, 14, 20);
             }
         }
 
-        double rightPanelWidth = twoCol ? w * 0.54 : w - 28;
-        int tileCols = rightPanelWidth >= 380 ? 2 : 1;
+        double rightPanelWidth = twoCol ? (w - 60) * 0.54 : (w - 40);
+        int tileCols = _tilesCols == 2
+            ? (rightPanelWidth >= 350 ? 2 : 1)
+            : (rightPanelWidth >= 390 ? 2 : 1);
         if (tileCols != _tilesCols)
         {
             _tilesCols = tileCols;

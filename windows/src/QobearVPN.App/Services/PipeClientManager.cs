@@ -167,13 +167,35 @@ public sealed class PipeClientManager : IDisposable
         return await SendRequestAsync(new PipeRequest("reset_network")).ConfigureAwait(false);
     }
 
-    public async Task ShutdownHelperIfActiveAsync()
+    public async Task ShutdownAndDisconnectAsync()
     {
         ApplyUserSystemProxy(false, null);
-        if (_usingHelper && _pipe is { IsConnected: true })
+        try
         {
-            await SendRequestAsync(new PipeRequest("shutdown")).ConfigureAwait(false);
+            if (_pipe is not { IsConnected: true })
+            {
+                await TryConnectPipeAsync(PipeConstants.ServicePipeName, 300, CancellationToken.None).ConfigureAwait(false);
+            }
+            if (_pipe is { IsConnected: true })
+            {
+                var disconnectedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                void OnConn(OpenVpnConnection c)
+                {
+                    if (!c.Active) disconnectedTcs.TrySetResult(true);
+                }
+                ConnectionUpdated += OnConn;
+                try
+                {
+                    await SendRequestAsync(new PipeRequest(_usingHelper ? "shutdown" : "disconnect")).ConfigureAwait(false);
+                    await Task.WhenAny(disconnectedTcs.Task, Task.Delay(2_500)).ConfigureAwait(false);
+                }
+                finally
+                {
+                    ConnectionUpdated -= OnConn;
+                }
+            }
         }
+        catch { }
     }
 
     private async Task<bool> SendRequestAsync(PipeRequest req)

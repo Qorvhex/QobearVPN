@@ -18,6 +18,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     public SettingsView()
     {
         InitializeComponent();
+        SizeChanged += (_, e) => ApplyResponsiveLayout(e.NewSize.Width);
     }
 
     public void Bind(MainViewModel vm)
@@ -210,6 +211,8 @@ public partial class SettingsView : System.Windows.Controls.UserControl
             {
                 Text = acc.Username,
                 FontSize = 13,
+                FlowDirection = System.Windows.FlowDirection.LeftToRight,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             };
             userTb.SetResourceReference(TextBlock.FontFamilyProperty, "SpaceMonoFont");
@@ -368,10 +371,12 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         catch { }
     }
 
-    private void OnSettingsSizeChanged(object sender, SizeChangedEventArgs e)
+    private void ApplyResponsiveLayout(double w)
     {
-        double w = e.NewSize.Width;
-        bool twoCol = w >= 660;
+        if (w <= 0) return;
+
+        // Hysteresis measured strictly on UserControl outer width prevents any ScrollBar/Margin oscillation loop
+        bool twoCol = _settingsTwoCol == true ? w >= 660 : w >= 720;
         if (_settingsTwoCol != twoCol)
         {
             _settingsTwoCol = twoCol;
@@ -383,7 +388,6 @@ public partial class SettingsView : System.Windows.Controls.UserControl
                 AccRowGap.Height = new GridLength(0);
                 Grid.SetRow(ProtonSectionPanel, 0);
                 Grid.SetColumn(ProtonSectionPanel, 2);
-                RootPanel.Margin = new Thickness(24, 18, 24, 28);
             }
             else
             {
@@ -393,11 +397,16 @@ public partial class SettingsView : System.Windows.Controls.UserControl
                 AccRowGap.Height = new GridLength(14);
                 Grid.SetRow(ProtonSectionPanel, 2);
                 Grid.SetColumn(ProtonSectionPanel, 0);
-                RootPanel.Margin = new Thickness(14, 14, 14, 24);
             }
         }
 
-        int cols = w >= 660 ? 4 : (w >= 410 ? 2 : 1);
+        int cols = _bypassCols switch
+        {
+            4 => w >= 660 ? 4 : (w >= 430 ? 2 : 1),
+            2 => w >= 710 ? 4 : (w >= 420 ? 2 : 1),
+            1 => w >= 710 ? 4 : (w >= 460 ? 2 : 1),
+            _ => w >= 680 ? 4 : (w >= 440 ? 2 : 1),
+        };
         if (_bypassCols != cols)
         {
             _bypassCols = cols;
