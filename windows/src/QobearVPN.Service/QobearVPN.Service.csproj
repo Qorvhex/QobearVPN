@@ -4,8 +4,8 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Platforms>x64</Platforms>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Platforms>x64;x86</Platforms>
+    <RuntimeIdentifiers>win-x64;win-x86</RuntimeIdentifiers>
     <AssemblyName>QobearVPN.Service</AssemblyName>
     <RootNamespace>QobearVPN.Service</RootNamespace>
     <ApplicationIcon>..\QobearVPN.App\Assets\qobear.ico</ApplicationIcon>

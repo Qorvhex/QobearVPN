@@ -630,8 +630,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         }
         else if (accountId == "@custom")
         {
-            (string User, string Pass)? creds;
-            lock (_transientCustomCreds) _transientCustomCreds.TryGetValue(live.Id, out creds);
+            (string User, string Pass)? creds = null;
+            lock (_transientCustomCreds)
+            {
+                if (_transientCustomCreds.TryGetValue(live.Id, out var c))
+                    creds = c;
+            }
             creds ??= _repo.ProfileCredentials(live.Id);
             if (creds == null)
             {

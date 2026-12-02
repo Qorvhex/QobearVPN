@@ -13,7 +13,7 @@ on:
         required: false
         default: ""
       create_release:
-        description: "Publish Windows installers/portable to GitHub Release"
+        description: "Publish 32-bit and 64-bit Windows MSI installers to GitHub Release"
         type: boolean
         required: false
         default: false
@@ -23,8 +23,24 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build & Verify Native Windows Client (x64)
+    name: Build & Verify Windows (${{ matrix.arch }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            rid: win-x64
+            vcpkg_triplet: x64-windows
+            wintun_arch: amd64
+            wix_arch: x64
+            clang_target: ""
+          - arch: x86
+            rid: win-x86
+            vcpkg_triplet: x86-windows
+            wintun_arch: x86
+            wix_arch: x86
+            clang_target: "-m32"
 
     steps:
       - name: Checkout repository
@@ -59,19 +75,19 @@ jobs:
           python scripts/fetch_openvpn_deps.py
           python scripts/fetch_wintun.py
 
-      - name: Configure MSVC + Windows SDK environment
+      - name: Configure MSVC + Windows SDK environment (${{ matrix.arch }})
         uses: ilammy/msvc-dev-cmd@v1
         with:
-          arch: x64
+          arch: ${{ matrix.arch }}
 
-      - name: Build QobearCore.dll and run native profile check
+      - name: Build QobearCore.dll (${{ matrix.arch }}) and run native profile check
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $vcpkgRoot = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { "C:\vcpkg" }
-          & "$vcpkgRoot\vcpkg.exe" install tap-windows6:x64-windows
+          & "$vcpkgRoot\vcpkg.exe" install "tap-windows6:${{ matrix.vcpkg_triplet }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $vcpkgInclude = "$vcpkgRoot\installed\x64-windows\include"
+          $vcpkgInclude = "$vcpkgRoot\installed\${{ matrix.vcpkg_triplet }}\include"
 
           $clangCandidates = @(
             (Resolve-Path "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\Llvm\x64\bin\clang-cl.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path)
@@ -84,18 +100,34 @@ jobs:
           }
           if (-not $clangCl) { throw "clang-cl.exe not found on runner" }
           $clangClCmake = $clangCl -replace '\\', '/'
-          Write-Host "Using clang-cl: $clangClCmake"
+          Write-Host "Using clang-cl: $clangClCmake (target flag: '${{ matrix.clang_target }}')"
 
-          cmake -S windows/native -B build/win-native -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$clangClCmake" "-DCMAKE_CXX_COMPILER=$clangClCmake" "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" "-DVCPKG_INCLUDE_DIR=$vcpkgInclude"
+          $buildDir = "build/win-native-${{ matrix.arch }}"
+          $cmakeArgs = @(
+            "-S", "windows/native",
+            "-B", $buildDir,
+            "-G", "Ninja",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DCMAKE_C_COMPILER=$clangClCmake",
+            "-DCMAKE_CXX_COMPILER=$clangClCmake",
+            "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+            "-DVCPKG_INCLUDE_DIR=$vcpkgInclude"
+          )
+          if ("${{ matrix.clang_target }}") {
+            $cmakeArgs += "-DCMAKE_C_FLAGS=${{ matrix.clang_target }}"
+            $cmakeArgs += "-DCMAKE_CXX_FLAGS=${{ matrix.clang_target }}"
+          }
+
+          cmake @cmakeArgs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build/win-native --parallel
+          cmake --build $buildDir --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           $ovpnFiles = @(
             Get-ChildItem app/src/main/assets/profiles/*.ovpn | Select-Object -ExpandProperty FullName
             Get-ChildItem app/src/main/assets/proton_profiles/*.ovpn | Select-Object -ExpandProperty FullName
           )
-          & build/win-native/qobear_profile_check.exe @ovpnFiles
+          & "$buildDir/qobear_profile_check.exe" @ovpnFiles
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Compute build version metadata
@@ -114,88 +146,112 @@ jobs:
           "version_name=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "msi_version=$cleanMsi" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-      - name: Build Solution & Run .NET Windows Core Unit Tests
+      - name: Build Solution (${{ matrix.arch }})
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          dotnet build windows/QobearVPN.sln -c Release -p:Platform=x64
+          dotnet build windows/QobearVPN.sln -c Release -p:Platform=${{ matrix.arch }}
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run .NET Windows Core Unit Tests (x64)
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
           dotnet test windows/QobearVPN.sln -c Release -p:Platform=x64 --no-build --verbosity normal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Publish Native Windows App & Service (win-x64 self-contained)
+      - name: Publish Native Windows App & Service (${{ matrix.rid }})
         shell: pwsh
         env:
           VER: ${{ steps.meta.outputs.msi_version }}
         run: |
           $ErrorActionPreference = "Stop"
-          New-Item -ItemType Directory -Force -Path dist/publish | Out-Null
+          $pubDir = "dist/publish-${{ matrix.arch }}"
+          New-Item -ItemType Directory -Force -Path $pubDir | Out-Null
 
           dotnet publish windows/src/QobearVPN.App/QobearVPN.App.csproj `
-            -c Release -r win-x64 --self-contained true `
-            -p:Platform=x64 -p:PublishSingleFile=true `
+            -c Release -r ${{ matrix.rid }} --self-contained true `
+            -p:Platform=${{ matrix.arch }} -p:PublishSingleFile=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
             -p:Version=$env:VER `
-            -o dist/publish
+            -o $pubDir
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           dotnet publish windows/src/QobearVPN.Service/QobearVPN.Service.csproj `
-            -c Release -r win-x64 --self-contained true `
-            -p:Platform=x64 -p:PublishSingleFile=true `
+            -c Release -r ${{ matrix.rid }} --self-contained true `
+            -p:Platform=${{ matrix.arch }} -p:PublishSingleFile=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
             -p:Version=$env:VER `
-            -o dist/publish
+            -o $pubDir
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          Remove-Item -Force -ErrorAction SilentlyContinue dist/publish/*.pdb
-          Copy-Item -Force build/win-native/QobearCore.dll dist/publish/QobearCore.dll
-          Copy-Item -Force third_party/wintun/wintun/bin/amd64/wintun.dll dist/publish/wintun.dll
-          Get-ChildItem dist/publish/
+          Remove-Item -Force -ErrorAction SilentlyContinue "$pubDir/*.pdb"
+          Copy-Item -Force "build/win-native-${{ matrix.arch }}/QobearCore.dll" "$pubDir/QobearCore.dll"
+          Copy-Item -Force "third_party/wintun/wintun/bin/${{ matrix.wintun_arch }}/wintun.dll" "$pubDir/wintun.dll"
+          Get-ChildItem $pubDir
 
-      - name: Package Portable ZIP & WiX v4 MSI Installer
+      - name: Build WiX v4 MSI Installer (${{ matrix.arch }})
         shell: pwsh
         env:
           VER: ${{ steps.meta.outputs.version_name }}
           MSI_VER: ${{ steps.meta.outputs.msi_version }}
         run: |
           $ErrorActionPreference = "Stop"
-          Compress-Archive -Path "dist/publish/*" -DestinationPath "dist/QobearVPN-v$env:VER-windows-x64-portable.zip" -Force
-
           dotnet tool install --global wix --version 4.0.5
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          New-Item -ItemType Directory -Force -Path dist/msi | Out-Null
           wix build windows/installer/QobearVPN.wxs `
-            -arch x64 `
+            -arch ${{ matrix.wix_arch }} `
             -d "ProductVersion=$env:MSI_VER" `
-            -d "PublishDir=dist/publish" `
+            -d "PublishDir=dist/publish-${{ matrix.arch }}" `
             -d "IconPath=windows/src/QobearVPN.App/Assets/qobear.ico" `
-            -o "dist/QobearVPN-v$env:VER-windows-x64.msi"
+            -o "dist/msi/QobearVPN-v$env:VER-windows-${{ matrix.arch }}.msi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          Get-ChildItem dist/*.zip, dist/*.msi
+          Get-ChildItem dist/msi/*.msi
 
-      - name: Upload Windows Portable ZIP
+      - name: Upload Windows ${{ matrix.arch }} MSI Installer
         uses: actions/upload-artifact@v4
         with:
-          name: QobearVPN-v${{ steps.meta.outputs.version_name }}-windows-x64-portable
-          path: dist/*-windows-x64-portable.zip
+          name: QobearVPN-v${{ steps.meta.outputs.version_name }}-windows-${{ matrix.arch }}-msi
+          path: dist/msi/*.msi
           retention-days: 30
 
-      - name: Upload Windows MSI Installer
-        uses: actions/upload-artifact@v4
+  publish-release:
+    name: Publish Windows MSI Installers (32-bit & 64-bit)
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download MSI installers
+        uses: actions/download-artifact@v4
         with:
-          name: QobearVPN-v${{ steps.meta.outputs.version_name }}-windows-x64-msi
-          path: dist/*.msi
-          retention-days: 30
+          path: release-assets
+          merge-multiple: true
 
-      - name: Publish Windows assets to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true
+      - name: Resolve version metadata
+        id: meta
+        shell: bash
+        run: |
+          INPUT_VER="${{ inputs.version_name }}"
+          if [ -n "$INPUT_VER" ]; then
+            VER="$INPUT_VER"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VER="${{ github.ref_name }}"
+            VER="${VER#v}"
+          else
+            VER="2.0.${{ github.run_number }}"
+          fi
+          echo "version_name=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Publish Windows MSI installers to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.meta.outputs.version_name }}
           name: QobearVPN v${{ steps.meta.outputs.version_name }}
           generate_release_notes: true
           files: |
-            dist/*-windows-x64-portable.zip
-            dist/*.msi
+            release-assets/*.msi
