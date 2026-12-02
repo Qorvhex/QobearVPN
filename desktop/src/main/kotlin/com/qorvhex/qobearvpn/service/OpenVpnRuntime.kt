@@ -580,7 +580,10 @@ object OpenVpnRuntime {
                                     null
                                 } else {
                                     val rules = GeoBypassRouter.parseSplitRules(splitStore.config.value.rules, resolveDomains = false)
-                                    { host, ip -> rules.matchesHostOrIp(host, ip) }
+                                    val matcher: (String, Inet4Address?) -> Boolean = { host, ip ->
+                                        rules.matchesHostOrIp(host, ip)
+                                    }
+                                    matcher
                                 }
                             },
                             splitModeProvider = { splitStore.config.value.mode },
