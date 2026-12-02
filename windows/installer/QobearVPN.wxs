@@ -1,0 +1,73 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="QobearVPN"
+           Manufacturer="Qorvhex"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="7e8e38f9-8b9f-4e37-9a43-34848c1a2d90"
+           Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of QobearVPN is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="QobearIcon.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="QobearIcon.ico" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="QobearVPN" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="QobearVPN" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <ComponentGroup Id="ProductComponents" Directory="INSTALLFOLDER">
+      <Component Id="AppExeComponent" Guid="*">
+        <File Id="QobearAppExe" Source="$(var.PublishDir)\QobearVPN.exe" KeyPath="yes" />
+        <Shortcut Id="StartMenuShortcut"
+                  Directory="ApplicationProgramsFolder"
+                  Name="QobearVPN"
+                  Description="QobearVPN Native Windows Client"
+                  Icon="QobearIcon.ico"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Advertise="yes" />
+        <Shortcut Id="DesktopShortcut"
+                  Directory="DesktopFolder"
+                  Name="QobearVPN"
+                  Description="QobearVPN Native Windows Client"
+                  Icon="QobearIcon.ico"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Advertise="yes" />
+      </Component>
+
+      <Component Id="ServiceExeComponent" Guid="*">
+        <File Id="QobearServiceExe" Source="$(var.PublishDir)\QobearVPN.Service.exe" KeyPath="yes" />
+        <ServiceInstall Id="QobearServiceInstall"
+                        Type="ownProcess"
+                        Name="QobearVPNService"
+                        DisplayName="QobearVPN Tunnel Service"
+                        Description="Manages OpenVPN 3 Wintun tunnel, Geo-Bypass routes, and DNS leak protection for QobearVPN."
+                        Start="auto"
+                        Account="LocalSystem"
+                        ErrorControl="normal" />
+        <ServiceControl Id="QobearServiceControl"
+                        Name="QobearVPNService"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes" />
+      </Component>
+
+      <Component Id="CoreDllComponent" Guid="*">
+        <File Id="QobearCoreDll" Source="$(var.PublishDir)\QobearCore.dll" KeyPath="yes" />
+      </Component>
+
+      <Component Id="WintunDllComponent" Guid="*">
+        <File Id="WintunDll" Source="$(var.PublishDir)\wintun.dll" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainFeature" Title="QobearVPN" Level="1">
+      <ComponentGroupRef Id="ProductComponents" />
+    </Feature>
+  </Package>
+</Wix>

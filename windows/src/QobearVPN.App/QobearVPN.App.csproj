@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AssemblyName>QobearVPN</AssemblyName>
+    <RootNamespace>QobearVPN.App</RootNamespace>
+    <ApplicationIcon>Assets\qobear.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\QobearVPN.Core\QobearVPN.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="..\..\..\app\src\main\res\font\dotgothic16_regular.ttf" Link="Fonts\dotgothic16_regular.ttf" />
+    <Resource Include="..\..\..\app\src\main\res\font\spacemono_regular.ttf" Link="Fonts\spacemono_regular.ttf" />
+    <Resource Include="..\..\..\app\src\main\res\font\spacemono_bold.ttf" Link="Fonts\spacemono_bold.ttf" />
+    <Resource Include="..\..\..\app\src\main\res\font\vazirmatn_regular.ttf" Link="Fonts\vazirmatn_regular.ttf" />
+    <Resource Include="..\..\..\app\src\main\res\font\vazirmatn_medium.ttf" Link="Fonts\vazirmatn_medium.ttf" />
+    <Resource Include="..\..\..\app\src\main\res\font\vazirmatn_bold.ttf" Link="Fonts\vazirmatn_bold.ttf" />
+    <Resource Include="Assets\qobear.png" />
+    <Resource Include="Assets\qobear.ico" />
+  </ItemGroup>
+</Project>

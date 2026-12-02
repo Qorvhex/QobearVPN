@@ -1,0 +1,26 @@
+<Window x:Class="QobearVPN.App.Views.Dialogs.InputPromptDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="400" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="{DynamicResource BgCanvasBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+    <Border Padding="22" Background="{DynamicResource BgCanvasBrush}">
+        <StackPanel>
+            <TextBlock x:Name="TitleText" FontSize="16" FontWeight="Bold" Margin="0,0,0,6" />
+            <TextBlock x:Name="HintText" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,12" />
+            <TextBox x:Name="InputBox" Style="{StaticResource NothingTextBox}" FontFamily="{StaticResource SpaceMonoFont}" Margin="0,0,0,6" />
+            <TextBlock x:Name="ErrorText" FontSize="11" Foreground="{DynamicResource NothingRedBrush}" Visibility="Collapsed" Margin="0,0,0,10" />
+            <Grid Margin="0,8,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="CancelBtn" Grid.Column="1" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,0" Click="OnCancel" />
+                <Button x:Name="SaveBtn" Grid.Column="2" Style="{StaticResource NothingPrimaryButton}" Click="OnSave" />
+            </Grid>
+        </StackPanel>
+    </Border>
+</Window>

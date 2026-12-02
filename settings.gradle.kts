@@ -22,4 +22,3 @@ dependencyResolutionManagement {
 
 rootProject.name = "QobearVPN"
 include(":app")
-include(":desktop")

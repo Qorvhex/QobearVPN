@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Override versionName (e.g. 1.0.1)"
+        description: "Override versionName (e.g. 2.0.0)"
         required: false
         default: ""
       create_release:
@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build & Verify Windows (x64)
+    name: Build & Verify Native Windows Client (x64)
     runs-on: windows-latest
 
     steps:
@@ -35,11 +35,10 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - name: Set up .NET 8 SDK
+        uses: actions/setup-dotnet@v4
         with:
-          distribution: "temurin"
-          java-version: "17"
+          dotnet-version: "8.0.x"
 
       - name: Cache OpenVPN 3 and Wintun native sources
         uses: actions/cache@v4
@@ -65,7 +64,7 @@ jobs:
         with:
           arch: x64
 
-      - name: Build native Windows OpenVPN 3 DLL and run profile check
+      - name: Build QobearCore.dll and run native profile check
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -73,6 +72,7 @@ jobs:
           & "$vcpkgRoot\vcpkg.exe" install tap-windows6:x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $vcpkgInclude = "$vcpkgRoot\installed\x64-windows\include"
+
           $clangCandidates = @(
             (Resolve-Path "C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\Llvm\x64\bin\clang-cl.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path)
             "C:\Program Files\LLVM\bin\clang-cl.exe"
@@ -85,47 +85,18 @@ jobs:
           if (-not $clangCl) { throw "clang-cl.exe not found on runner" }
           $clangClCmake = $clangCl -replace '\\', '/'
           Write-Host "Using clang-cl: $clangClCmake"
-          cmake -S desktop/src/main/cpp -B build/win-native -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$clangClCmake" "-DCMAKE_CXX_COMPILER=$clangClCmake" "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" "-DVCPKG_INCLUDE_DIR=$vcpkgInclude"
+
+          cmake -S windows/native -B build/win-native -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_C_COMPILER=$clangClCmake" "-DCMAKE_CXX_COMPILER=$clangClCmake" "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" "-DVCPKG_INCLUDE_DIR=$vcpkgInclude"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/win-native --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           $ovpnFiles = @(
             Get-ChildItem app/src/main/assets/profiles/*.ovpn | Select-Object -ExpandProperty FullName
             Get-ChildItem app/src/main/assets/proton_profiles/*.ovpn | Select-Object -ExpandProperty FullName
           )
           & build/win-native/qobear_profile_check.exe @ovpnFiles
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Stage Windows native DLLs (qobearopenvpn.dll + wintun.dll)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          New-Item -ItemType Directory -Force -Path desktop/native-libs/windows | Out-Null
-          Copy-Item -Force build/win-native/qobearopenvpn.dll desktop/native-libs/windows/qobearopenvpn.dll
-          Copy-Item -Force third_party/wintun/wintun/bin/amd64/wintun.dll desktop/native-libs/windows/wintun.dll
-          Get-ChildItem desktop/native-libs/windows/
-
-      - name: Verify or install WiX Toolset v3 for MSI/EXE packaging
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $candle = Get-Command candle.exe -ErrorAction SilentlyContinue
-          if (-not $candle) {
-            $wixDir = Resolve-Path "C:\Program Files (x86)\WiX Toolset v3.*\bin" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path
-            if (-not $wixDir) {
-              choco install wixtoolset -y --no-progress
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              $wixDir = Resolve-Path "C:\Program Files (x86)\WiX Toolset v3.*\bin" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path
-            }
-            if ($wixDir) {
-              $wixDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-            }
-          } else {
-            Write-Host "Using pre-installed WiX Toolset: $($candle.Source)"
-          }
-
-      - name: Set up Gradle cache
-        uses: gradle/actions/setup-gradle@v4
 
       - name: Compute build version metadata
         id: meta
@@ -137,49 +108,70 @@ jobs:
           } elseif ("${{ github.ref }}" -like "refs/tags/v*") {
             $ver = "${{ github.ref_name }}".TrimStart('v')
           } else {
-            $ver = "1.0.${{ github.run_number }}"
+            $ver = "2.0.${{ github.run_number }}"
           }
+          $cleanMsi = ($ver -split '-')[0]
           "version_name=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "msi_version=$cleanMsi" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-      - name: Run Desktop unit tests
-        shell: cmd
+      - name: Restore & Run .NET Windows Core Unit Tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          dotnet test windows/QobearVPN.sln -c Release -p:Platform=x64 --verbosity normal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish Native Windows App & Service (win-x64 self-contained)
+        shell: pwsh
         env:
-          QOBEAR_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-        run: gradlew.bat :desktop:test --no-daemon
+          VER: ${{ steps.meta.outputs.msi_version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path dist/publish | Out-Null
 
-      - name: Build Windows Portable & Installer packages
-        shell: cmd
-        env:
-          QOBEAR_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-        run: gradlew.bat :desktop:createDistributable :desktop:packageMsi :desktop:packageExe --no-daemon
+          dotnet publish windows/src/QobearVPN.App/QobearVPN.App.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:Platform=x64 -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:Version=$env:VER `
+            -o dist/publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Collect Windows Release outputs
+          dotnet publish windows/src/QobearVPN.Service/QobearVPN.Service.csproj `
+            -c Release -r win-x64 --self-contained true `
+            -p:Platform=x64 -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:Version=$env:VER `
+            -o dist/publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Remove-Item -Force -ErrorAction SilentlyContinue dist/publish/*.pdb
+          Copy-Item -Force build/win-native/QobearCore.dll dist/publish/QobearCore.dll
+          Copy-Item -Force third_party/wintun/wintun/bin/amd64/wintun.dll dist/publish/wintun.dll
+          Get-ChildItem dist/publish/
+
+      - name: Package Portable ZIP & WiX v4 MSI Installer
         shell: pwsh
         env:
           VER: ${{ steps.meta.outputs.version_name }}
+          MSI_VER: ${{ steps.meta.outputs.msi_version }}
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $ErrorActionPreference = "Stop"
+          Compress-Archive -Path "dist/publish/*" -DestinationPath "dist/QobearVPN-v$env:VER-windows-x64-portable.zip" -Force
 
-          $appDir = "desktop/build/compose/binaries/main/app/QobearVPN"
-          if (Test-Path $appDir) {
-            Copy-Item -Force desktop/native-libs/windows/wintun.dll (Join-Path $appDir "wintun.dll")
-            $zipPath = "dist/QobearVPN-v$env:VER-windows-x64-portable.zip"
-            Compress-Archive -Path "$appDir/*" -DestinationPath $zipPath -Force
-          } else {
-            throw "Missing distributable directory: $appDir"
-          }
+          dotnet tool install --global wix --version 4.0.5
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          wix build windows/installer/QobearVPN.wxs `
+            -arch x64 `
+            -d "ProductVersion=$env:MSI_VER" `
+            -d "PublishDir=dist/publish" `
+            -d "IconPath=windows/src/QobearVPN.App/Assets/qobear.ico" `
+            -o "dist/QobearVPN-v$env:VER-windows-x64.msi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          $msi = Get-ChildItem -Path "desktop/build/compose/binaries/main/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($msi) {
-            Copy-Item -Force $msi.FullName "dist/QobearVPN-v$env:VER-windows-x64.msi"
-          }
-
-          $exe = Get-ChildItem -Path "desktop/build/compose/binaries/main/exe" -Filter "*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if ($exe) {
-            Copy-Item -Force $exe.FullName "dist/QobearVPN-v$env:VER-windows-x64-setup.exe"
-          }
-
-          Get-ChildItem dist/
+          Get-ChildItem dist/*.zip, dist/*.msi
 
       - name: Upload Windows Portable ZIP
         uses: actions/upload-artifact@v4
@@ -195,13 +187,6 @@ jobs:
           path: dist/*.msi
           retention-days: 30
 
-      - name: Upload Windows EXE Installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: QobearVPN-v${{ steps.meta.outputs.version_name }}-windows-x64-exe
-          path: dist/*-windows-x64-setup.exe
-          retention-days: 30
-
       - name: Publish Windows assets to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true
         uses: softprops/action-gh-release@v2
@@ -209,4 +194,6 @@ jobs:
           tag_name: v${{ steps.meta.outputs.version_name }}
           name: QobearVPN v${{ steps.meta.outputs.version_name }}
           generate_release_notes: true
-          files: dist/*
+          files: |
+            dist/*-windows-x64-portable.zip
+            dist/*.msi

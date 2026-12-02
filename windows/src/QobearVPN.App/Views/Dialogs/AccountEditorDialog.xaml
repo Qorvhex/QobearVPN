@@ -1,0 +1,64 @@
+<Window x:Class="QobearVPN.App.Views.Dialogs.AccountEditorDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="460" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="{DynamicResource BgCanvasBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+    <Border Padding="22" Background="{DynamicResource BgCanvasBrush}">
+        <StackPanel>
+            <TextBlock x:Name="TitleText" FontSize="17" FontWeight="Bold" Margin="0,0,0,14" />
+
+            <TextBlock x:Name="UserLabel" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4" />
+            <TextBox x:Name="UserBox" Style="{StaticResource NothingTextBox}" Margin="0,0,0,12" />
+
+            <TextBlock x:Name="PassLabel" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4" />
+            <Grid Margin="0,0,0,10">
+                <PasswordBox x:Name="PassBox" Style="{StaticResource NothingPasswordBox}" Padding="12,9,44,9" />
+                <TextBox x:Name="PassPlainBox" Style="{StaticResource NothingTextBox}" Padding="12,9,44,9" Visibility="Collapsed" />
+                <Button x:Name="ToggleEyeBtn"
+                        Content="👁"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Margin="0,0,6,0"
+                        Width="32" Height="28"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Foreground="{DynamicResource TextSecondaryBrush}"
+                        Cursor="Hand"
+                        Click="OnTogglePasswordVisibility" />
+            </Grid>
+
+            <TextBlock x:Name="ErrorText"
+                       Foreground="{DynamicResource NothingRedBrush}"
+                       FontSize="12"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,10"
+                       Visibility="Collapsed" />
+
+            <Button x:Name="GuideBtn"
+                    Style="{StaticResource NothingSecondaryButton}"
+                    HorizontalAlignment="Stretch"
+                    Margin="0,0,0,14"
+                    Click="OnOpenGuideClick" />
+
+            <StackPanel x:Name="VerifyingPanel" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,12" Visibility="Collapsed">
+                <TextBlock x:Name="VerifyingText" Foreground="{DynamicResource StatusWarningBrush}" FontSize="12" FontWeight="SemiBold" />
+            </StackPanel>
+
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Button x:Name="CancelBtn" Grid.Column="0" Style="{StaticResource NothingSecondaryButton}" Click="OnCancelClick" />
+                <Button x:Name="SaveUnverifiedBtn" Grid.Column="2" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,0" Click="OnSaveUnverifiedClick" Visibility="Collapsed" />
+                <Button x:Name="VerifySaveBtn" Grid.Column="3" Style="{StaticResource NothingPrimaryButton}" Click="OnVerifyAndSaveClick" />
+            </Grid>
+        </StackPanel>
+    </Border>
+</Window>

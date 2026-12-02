@@ -1,0 +1,36 @@
+<Window x:Class="QobearVPN.App.Views.Dialogs.CustomAuthDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="420" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="{DynamicResource BgCanvasBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+    <Border Padding="22" Background="{DynamicResource BgCanvasBrush}">
+        <StackPanel>
+            <TextBlock x:Name="TitleText" FontSize="17" FontWeight="Bold" Margin="0,0,0,6" />
+            <TextBlock x:Name="SubtitleText" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,14" />
+
+            <TextBlock x:Name="UserLabel" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4" />
+            <TextBox x:Name="UserBox" Style="{StaticResource NothingTextBox}" Margin="0,0,0,12" />
+
+            <TextBlock x:Name="PassLabel" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,4" />
+            <PasswordBox x:Name="PassBox" Style="{StaticResource NothingPasswordBox}" Margin="0,0,0,12" />
+
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                <CheckBox x:Name="SaveCredsCheck" IsChecked="True" Style="{StaticResource NothingToggleSwitch}" VerticalAlignment="Center" />
+                <TextBlock x:Name="SaveCredsLabel" Margin="10,0" VerticalAlignment="Center" FontSize="12" />
+            </StackPanel>
+
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="CancelBtn" Grid.Column="1" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,0" Click="OnCancel" />
+                <Button x:Name="ConnectBtn" Grid.Column="2" Style="{StaticResource NothingPrimaryButton}" Click="OnConnect" />
+            </Grid>
+        </StackPanel>
+    </Border>
+</Window>

@@ -1,0 +1,34 @@
+<Window x:Class="QobearVPN.App.Views.Dialogs.GuideDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="560" MaxHeight="620" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="{DynamicResource BgCanvasBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}">
+    <Border Padding="22" Background="{DynamicResource BgCanvasBrush}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock x:Name="TitleText" Grid.Row="0" FontSize="17" FontWeight="Bold" Margin="0,0,0,12" />
+
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" MaxHeight="440" Margin="0,0,0,14">
+                <StackPanel x:Name="StepsPanel" />
+            </ScrollViewer>
+
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="OpenWebBtn" Grid.Column="0" Style="{StaticResource NothingSecondaryButton}" Click="OnOpenWebClick" />
+                <Button x:Name="CloseBtn" Grid.Column="2" Style="{StaticResource NothingPrimaryButton}" Click="OnCloseClick" />
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

@@ -1,0 +1,176 @@
+<UserControl x:Class="QobearVPN.App.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="24,18,24,28">
+            <TextBlock x:Name="TitleText" FontSize="22" FontWeight="Bold" Margin="0,0,0,16" />
+
+            <!-- Accounts Row (2 Columns on Desktop) -->
+            <Grid Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="16" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- TunnelBear Accounts -->
+                <StackPanel Grid.Column="0">
+                    <TextBlock x:Name="TbSectionHeader" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="4,0,0,6" />
+                    <Border Style="{StaticResource CardBorderStyle}">
+                        <StackPanel>
+                            <StackPanel x:Name="TbAccountsList" />
+                            <Button x:Name="AddTbAccountBtn" Style="{StaticResource NothingSecondaryButton}" HorizontalAlignment="Stretch" Margin="0,6,0,0" Click="OnAddTbAccount" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Proton Accounts -->
+                <StackPanel Grid.Column="2">
+                    <TextBlock x:Name="ProtonSectionHeader" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="4,0,0,6" />
+                    <Border Style="{StaticResource CardBorderStyle}">
+                        <StackPanel>
+                            <StackPanel x:Name="ProtonAccountsList" />
+                            <Button x:Name="AddProtonAccountBtn" Style="{StaticResource NothingSecondaryButton}" HorizontalAlignment="Stretch" Margin="0,6,0,0" Click="OnAddProtonAccount" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+
+            <!-- Network, Mode & Bypass -->
+            <TextBlock x:Name="NetworkSectionHeader" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="4,0,0,6" />
+            <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,16">
+                <StackPanel>
+                    <Border x:Name="LockedHintBanner" Style="{StaticResource ElevatedCardStyle}" Margin="0,0,0,12" Visibility="Collapsed">
+                        <TextBlock x:Name="LockedHintText" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                    </Border>
+
+                    <TextBlock x:Name="ConnectionModeCaption" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6" />
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="10" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="ModeVpnBtn" Grid.Column="0" Click="OnSelectVpnMode" />
+                        <Button x:Name="ModeProxyBtn" Grid.Column="2" Click="OnSelectProxyMode" />
+                    </Grid>
+
+                    <StackPanel x:Name="ProxySettingsPanel" Visibility="Collapsed" Margin="0,0,0,12">
+                        <Border Style="{StaticResource ElevatedCardStyle}" Margin="0,0,0,10">
+                            <Grid>
+                                <StackPanel>
+                                    <TextBlock x:Name="ProxyPortLabel" FontSize="13" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="ProxyPortHint" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <TextBlock x:Name="ProxyPortValue" FontFamily="{StaticResource SpaceMonoFont}" FontSize="14" FontWeight="Bold" Foreground="{DynamicResource NothingRedBrush}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <Button x:Name="EditProxyPortBtn" Style="{StaticResource NothingSecondaryButton}" MinHeight="32" Padding="12,4" Click="OnEditProxyPort" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Grid Margin="0,2,0,0">
+                            <StackPanel>
+                                <TextBlock x:Name="AutoSysProxyLabel" FontSize="13" />
+                                <TextBlock x:Name="AutoSysProxySub" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <CheckBox x:Name="AutoSysProxyToggle" HorizontalAlignment="Right" Style="{StaticResource NothingToggleSwitch}" Click="OnToggleAutoSystemProxy" />
+                        </Grid>
+                    </StackPanel>
+
+                    <Grid Margin="0,0,0,12">
+                        <StackPanel Margin="0,0,60,0">
+                            <TextBlock x:Name="AdBlockLabel" FontSize="13" />
+                            <TextBlock x:Name="AdBlockSub" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <CheckBox x:Name="AdBlockToggle" HorizontalAlignment="Right" Style="{StaticResource NothingToggleSwitch}" Click="OnToggleAdBlock" />
+                    </Grid>
+
+                    <TextBlock x:Name="BypassRegionLabel" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6" />
+                    <UniformGrid x:Name="BypassRegionButtons" Columns="4" Margin="0,0,0,12" />
+
+                    <TextBlock x:Name="DnsLabel" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6" />
+                    <WrapPanel x:Name="DnsButtonsPanel" Margin="0,0,0,12" />
+
+                    <Grid Margin="0,0,0,10">
+                        <TextBlock x:Name="LanBypassLabel" FontSize="13" VerticalAlignment="Center" />
+                        <CheckBox x:Name="LanBypassToggle" HorizontalAlignment="Right" Style="{StaticResource NothingToggleSwitch}" Click="OnToggleLanBypass" />
+                    </Grid>
+
+                    <Grid Margin="0,0,0,10">
+                        <TextBlock x:Name="AutoReconnectLabel" FontSize="13" VerticalAlignment="Center" />
+                        <CheckBox x:Name="AutoReconnectToggle" HorizontalAlignment="Right" Style="{StaticResource NothingToggleSwitch}" Click="OnToggleAutoReconnect" />
+                    </Grid>
+
+                    <Grid>
+                        <StackPanel Margin="0,0,60,0">
+                            <TextBlock x:Name="DpiBypassLabel" FontSize="13" />
+                            <TextBlock x:Name="DpiBypassSub" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <CheckBox x:Name="DpiBypassToggle" HorizontalAlignment="Right" Style="{StaticResource NothingToggleSwitch}" Click="OnToggleDpiBypass" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Windows Integration & Service -->
+            <TextBlock x:Name="WindowsSectionHeader" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="4,0,0,6" />
+            <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,16">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <TextBlock x:Name="StartWithWindowsLabel" FontSize="13" VerticalAlignment="Center" />
+                        <CheckBox x:Name="StartWithWindowsToggle" HorizontalAlignment="Right" Style="{StaticResource NothingToggleSwitch}" Click="OnToggleStartWithWindows" />
+                    </Grid>
+
+                    <Grid Margin="0,0,0,10">
+                        <TextBlock x:Name="AutoConnectStartupLabel" FontSize="13" VerticalAlignment="Center" />
+                        <CheckBox x:Name="AutoConnectStartupToggle" HorizontalAlignment="Right" Style="{StaticResource NothingToggleSwitch}" Click="OnToggleAutoConnectStartup" />
+                    </Grid>
+
+                    <Grid Margin="0,0,0,12">
+                        <TextBlock x:Name="MinimizeToTrayLabel" FontSize="13" VerticalAlignment="Center" />
+                        <CheckBox x:Name="MinimizeToTrayToggle" HorizontalAlignment="Right" Style="{StaticResource NothingToggleSwitch}" Click="OnToggleMinimizeToTray" />
+                    </Grid>
+
+                    <WrapPanel Orientation="Horizontal">
+                        <Button x:Name="InstallServiceBtn" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,6" Click="OnInstallServiceClick" />
+                        <Button x:Name="OpenWinProxyBtn" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,6" Click="OnOpenWindowsProxyClick" />
+                        <Button x:Name="ResetNetworkBtn" Style="{StaticResource NothingSecondaryButton}" Margin="0,0,8,6" Click="OnResetNetworkClick" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Appearance & Language -->
+            <TextBlock x:Name="AppearanceSectionHeader" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextSecondaryBrush}" Margin="4,0,0,6" />
+            <Border Style="{StaticResource CardBorderStyle}">
+                <StackPanel>
+                    <TextBlock x:Name="ThemeCaption" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6" />
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="ThemeDarkBtn" Grid.Column="0" Click="OnThemeDark" />
+                        <Button x:Name="ThemeLightBtn" Grid.Column="2" Click="OnThemeLight" />
+                        <Button x:Name="ThemeSystemBtn" Grid.Column="4" Click="OnThemeSystem" />
+                    </Grid>
+
+                    <TextBlock x:Name="LanguageCaption" FontSize="12" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,6" />
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="LangFaBtn" Grid.Column="0" Content="فارسی" Click="OnLangFa" />
+                        <Button x:Name="LangEnBtn" Grid.Column="2" Content="English" Click="OnLangEn" />
+                    </Grid>
+
+                    <Button x:Name="OpenLogsBtn" Style="{StaticResource NothingSecondaryButton}" HorizontalAlignment="Left" Click="OnOpenLogsClick" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>
