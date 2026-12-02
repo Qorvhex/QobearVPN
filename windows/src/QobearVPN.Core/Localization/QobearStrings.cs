@@ -212,6 +212,7 @@ public sealed class QobearStrings
     public string CustomUsernameLabel => Fa ? "نام کاربری" : "Username";
     public string SavePasswordLabel => Fa ? "ذخیره امن رمز عبور (Windows DPAPI)" : "Save password securely (Windows DPAPI)";
     public string ConnectAction => Fa ? "اتصال" : "Connect";
+    public string SaveAction => Fa ? "ذخیره" : "Save";
     public string CancelAction => Fa ? "انصراف" : "Cancel";
 
     // Storage Recovery
