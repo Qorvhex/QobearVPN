@@ -11,6 +11,9 @@ namespace QobearVPN.App.Views;
 public partial class SettingsView : System.Windows.Controls.UserControl
 {
     private MainViewModel? _vm;
+    private bool? _lastVpnActive;
+    private bool? _settingsTwoCol;
+    private int _bypassCols = -1;
 
     public SettingsView()
     {
@@ -23,9 +26,14 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         vm.AccountSettingsRedirectRequested += () => Dispatcher.BeginInvoke(() => MainScroll.ScrollToTop());
         vm.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(MainViewModel.Catalog) or nameof(MainViewModel.Settings) or
-                nameof(MainViewModel.Connection) or nameof(MainViewModel.Strings) or
-                nameof(MainViewModel.ServiceInstalled) or nameof(MainViewModel.ServiceRunning))
+            if (e.PropertyName == nameof(MainViewModel.Connection))
+            {
+                if (_lastVpnActive == vm.Connection.Active) return;
+                RefreshUi();
+            }
+            else if (e.PropertyName is nameof(MainViewModel.Catalog) or nameof(MainViewModel.Settings) or
+                     nameof(MainViewModel.Strings) or nameof(MainViewModel.ServiceInstalled) or
+                     nameof(MainViewModel.ServiceRunning))
             {
                 RefreshUi();
             }
@@ -40,6 +48,7 @@ public partial class SettingsView : System.Windows.Controls.UserControl
         var settings = _vm.Settings;
         var catalog = _vm.Catalog;
         bool vpnActive = _vm.Connection.Active;
+        _lastVpnActive = vpnActive;
 
         FlowDirection = _vm.IsRtl ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
 
@@ -362,27 +371,37 @@ public partial class SettingsView : System.Windows.Controls.UserControl
     private void OnSettingsSizeChanged(object sender, SizeChangedEventArgs e)
     {
         double w = e.NewSize.Width;
-        if (w >= 660)
+        bool twoCol = w >= 660;
+        if (_settingsTwoCol != twoCol)
         {
-            AccColLeft.Width = new GridLength(1, GridUnitType.Star);
-            AccColGap.Width = new GridLength(16);
-            AccColRight.Width = new GridLength(1, GridUnitType.Star);
-            AccRowGap.Height = new GridLength(0);
-            Grid.SetRow(ProtonSectionPanel, 0);
-            Grid.SetColumn(ProtonSectionPanel, 2);
-            RootPanel.Margin = new Thickness(24, 18, 24, 28);
-        }
-        else
-        {
-            AccColLeft.Width = new GridLength(1, GridUnitType.Star);
-            AccColGap.Width = new GridLength(0);
-            AccColRight.Width = new GridLength(0);
-            AccRowGap.Height = new GridLength(14);
-            Grid.SetRow(ProtonSectionPanel, 2);
-            Grid.SetColumn(ProtonSectionPanel, 0);
-            RootPanel.Margin = new Thickness(14, 14, 14, 24);
+            _settingsTwoCol = twoCol;
+            if (twoCol)
+            {
+                AccColLeft.Width = new GridLength(1, GridUnitType.Star);
+                AccColGap.Width = new GridLength(16);
+                AccColRight.Width = new GridLength(1, GridUnitType.Star);
+                AccRowGap.Height = new GridLength(0);
+                Grid.SetRow(ProtonSectionPanel, 0);
+                Grid.SetColumn(ProtonSectionPanel, 2);
+                RootPanel.Margin = new Thickness(24, 18, 24, 28);
+            }
+            else
+            {
+                AccColLeft.Width = new GridLength(1, GridUnitType.Star);
+                AccColGap.Width = new GridLength(0);
+                AccColRight.Width = new GridLength(0);
+                AccRowGap.Height = new GridLength(14);
+                Grid.SetRow(ProtonSectionPanel, 2);
+                Grid.SetColumn(ProtonSectionPanel, 0);
+                RootPanel.Margin = new Thickness(14, 14, 14, 24);
+            }
         }
 
-        BypassRegionButtons.Columns = w >= 660 ? 4 : (w >= 410 ? 2 : 1);
+        int cols = w >= 660 ? 4 : (w >= 410 ? 2 : 1);
+        if (_bypassCols != cols)
+        {
+            _bypassCols = cols;
+            BypassRegionButtons.Columns = cols;
+        }
     }
 }

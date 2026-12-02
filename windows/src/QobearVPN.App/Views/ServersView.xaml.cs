@@ -36,6 +36,7 @@ public partial class ServersView : System.Windows.Controls.UserControl
     private bool _batchMode;
     private readonly HashSet<string> _selectedCustomIds = new();
     private List<Profile> _visibleCustomProfiles = new();
+    private (ConnectionPhase Phase, string? ProfileId)? _lastConnKey;
 
     public ServersView()
     {
@@ -47,9 +48,15 @@ public partial class ServersView : System.Windows.Controls.UserControl
         _vm = vm;
         vm.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(MainViewModel.Catalog) or nameof(MainViewModel.Settings) or
-                nameof(MainViewModel.Connection) or nameof(MainViewModel.ProbingIds) or
-                nameof(MainViewModel.ProbeTotal) or nameof(MainViewModel.Strings) or nameof(MainViewModel.IsDarkTheme))
+            if (e.PropertyName == nameof(MainViewModel.Connection))
+            {
+                var key = (vm.Connection.Phase, vm.Connection.ProfileId);
+                if (_lastConnKey == key) return;
+                RefreshUi();
+            }
+            else if (e.PropertyName is nameof(MainViewModel.Catalog) or nameof(MainViewModel.Settings) or
+                     nameof(MainViewModel.ProbingIds) or nameof(MainViewModel.ProbeTotal) or
+                     nameof(MainViewModel.Strings) or nameof(MainViewModel.IsDarkTheme))
             {
                 RefreshUi();
             }
@@ -64,6 +71,7 @@ public partial class ServersView : System.Windows.Controls.UserControl
         var settings = _vm.Settings;
         var catalog = _vm.Catalog;
         var conn = _vm.Connection;
+        _lastConnKey = (conn.Phase, conn.ProfileId);
 
         FlowDirection = _vm.IsRtl ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
 

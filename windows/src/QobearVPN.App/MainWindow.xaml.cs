@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Interop;
+using QobearVPN.App.Controls;
 using QobearVPN.App.Services;
 using QobearVPN.App.Themes;
 using QobearVPN.App.ViewModels;
@@ -16,6 +18,9 @@ public partial class MainWindow : Window
     private readonly MainViewModel _vm;
     private TrayIconService? _tray;
     private bool _explicitExit;
+    private bool _inSizeMove;
+    private int _sidebarTier = -1;
+    private ConnectionPhase? _lastShellPhase;
 
     public MainWindow(MainViewModel vm, bool startMinimized)
     {
@@ -37,16 +42,25 @@ public partial class MainWindow : Window
 
         vm.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(MainViewModel.Catalog) or nameof(MainViewModel.Settings) or
-                nameof(MainViewModel.Connection) or nameof(MainViewModel.ActiveTab) or
-                nameof(MainViewModel.BannerMessage) or nameof(MainViewModel.Strings) or
-                nameof(MainViewModel.ServiceRunning) or nameof(MainViewModel.IsDarkTheme))
+            if (e.PropertyName == nameof(MainViewModel.Connection))
+            {
+                if (_lastShellPhase == vm.Connection.Phase) return;
+                RefreshShell();
+            }
+            else if (e.PropertyName is nameof(MainViewModel.Catalog) or nameof(MainViewModel.Settings) or
+                     nameof(MainViewModel.ActiveTab) or nameof(MainViewModel.BannerMessage) or
+                     nameof(MainViewModel.Strings) or nameof(MainViewModel.ServiceRunning) or
+                     nameof(MainViewModel.IsDarkTheme))
             {
                 RefreshShell();
             }
         };
 
-        SourceInitialized += (_, _) => ThemeManager.ApplyDwmTitleBar(this, vm.IsDarkTheme);
+        SourceInitialized += (_, _) =>
+        {
+            ThemeManager.ApplyDwmTitleBar(this, vm.IsDarkTheme);
+            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(ResizeHookWndProc);
+        };
 
         _tray = new TrayIconService(
             onOpenWindow: () => Dispatcher.BeginInvoke(RestoreFromTray),
@@ -138,6 +152,7 @@ public partial class MainWindow : Window
         var conn = _vm.Connection;
 
         FlowDirection = _vm.IsRtl ? System.Windows.FlowDirection.RightToLeft : System.Windows.FlowDirection.LeftToRight;
+        _lastShellPhase = conn.Phase;
         ThemeManager.ApplyDwmTitleBar(this, _vm.IsDarkTheme);
         DragDropOverlayText.Text = s.DragDropHint;
 
@@ -207,21 +222,47 @@ public partial class MainWindow : Window
 
     private void ApplyNavButton(System.Windows.Controls.Button btn, string label, bool active)
     {
-        btn.Content = label;
-        btn.Style = (Style)FindResource(active ? "NothingNavActiveButton" : "NothingNavButton");
+        if (!Equals(btn.Content, label))
+            btn.Content = label;
+        if (!Equals(btn.Tag, active))
+        {
+            btn.Tag = active;
+            btn.Style = (Style)FindResource(active ? "NothingNavActiveButton" : "NothingNavButton");
+        }
         btn.HorizontalContentAlignment = System.Windows.HorizontalAlignment.Left;
         btn.HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch;
+    }
+
+    private IntPtr ResizeHookWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const int WmEnterSizeMove = 0x0231;
+        const int WmExitSizeMove = 0x0232;
+        if (msg == WmEnterSizeMove && !_inSizeMove)
+        {
+            _inSizeMove = true;
+            DotMatrixConnectDial.SetResizeSuspended(true);
+        }
+        else if (msg == WmExitSizeMove && _inSizeMove)
+        {
+            _inSizeMove = false;
+            DotMatrixConnectDial.SetResizeSuspended(false);
+        }
+        return IntPtr.Zero;
     }
 
     private void OnShellSizeChanged(object sender, SizeChangedEventArgs e)
     {
         double w = e.NewSize.Width;
-        if (w < 720)
+        int tier = w < 720 ? 0 : (w < 900 ? 1 : 2);
+        if (tier == _sidebarTier) return;
+        _sidebarTier = tier;
+
+        if (tier == 0)
         {
             SidebarCol.Width = new GridLength(156);
             SidebarPanel.Padding = new Thickness(10, 14, 10, 12);
         }
-        else if (w < 900)
+        else if (tier == 1)
         {
             SidebarCol.Width = new GridLength(192);
             SidebarPanel.Padding = new Thickness(12, 16, 12, 14);

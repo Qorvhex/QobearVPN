@@ -60,12 +60,39 @@ public sealed class DotMatrixConnectDial : FrameworkElement
         set => SetValue(ClickCommandProperty, value);
     }
 
+    private static readonly Typeface TagTypeface = new(
+        new System.Windows.Media.FontFamily(new Uri("pack://application:,,,/Fonts/#DotGothic16"), "DotGothic16"),
+        FontStyles.Normal,
+        FontWeights.Normal,
+        FontStretches.Normal);
+
+    private static readonly Dictionary<uint, SolidColorBrush> FrozenBrushCache = new();
+    private static readonly Dictionary<(uint ColorKey, int WidthTenths), MediaPen> FrozenPenCache = new();
+
+    private static int _suspendAnimationsCount;
+
+    public static void SetResizeSuspended(bool suspended)
+    {
+        if (suspended) Interlocked.Increment(ref _suspendAnimationsCount);
+        else
+        {
+            int v = Interlocked.Decrement(ref _suspendAnimationsCount);
+            if (v < 0) Interlocked.Exchange(ref _suspendAnimationsCount, 0);
+        }
+    }
+
     private double _radarAngle;
     private double _breathePhase;
     private long _lastTick;
+    private long _lastRenderTick;
     private bool _pressed;
     private bool _hovered;
     private bool _renderingHooked;
+
+    private string? _cachedTagText;
+    private bool _cachedTagDark;
+    private double _cachedTagDpi;
+    private FormattedText? _cachedTagFormatted;
 
     public DotMatrixConnectDial()
     {
@@ -76,6 +103,7 @@ public sealed class DotMatrixConnectDial : FrameworkElement
         Focusable = true;
         Loaded += (_, _) => UpdateRenderingSubscription();
         Unloaded += (_, _) => UnhookRendering();
+        IsVisibleChanged += (_, _) => UpdateRenderingSubscription();
     }
 
     private static void OnAnimStateChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
@@ -90,13 +118,16 @@ public sealed class DotMatrixConnectDial : FrameworkElement
     private void UpdateRenderingSubscription()
     {
         bool allowAnim = SystemParameters.ClientAreaAnimation;
-        if (IsLoaded && allowAnim && !_renderingHooked)
+        bool shouldAnimate = IsLoaded && IsVisible && allowAnim;
+        if (shouldAnimate && !_renderingHooked)
         {
-            _lastTick = Environment.TickCount64;
+            long now = Environment.TickCount64;
+            _lastTick = now;
+            _lastRenderTick = 0;
             CompositionTarget.Rendering += OnCompositionRendering;
             _renderingHooked = true;
         }
-        else if ((!IsLoaded || !allowAnim) && _renderingHooked)
+        else if (!shouldAnimate && _renderingHooked)
         {
             UnhookRendering();
         }
@@ -113,7 +144,15 @@ public sealed class DotMatrixConnectDial : FrameworkElement
 
     private void OnCompositionRendering(object? sender, EventArgs e)
     {
+        if (!IsVisible || Volatile.Read(ref _suspendAnimationsCount) > 0) return;
+
         long now = Environment.TickCount64;
+        long minIntervalMs = Phase is ConnectionPhase.Connecting or ConnectionPhase.Reconnecting or ConnectionPhase.Connected
+            ? 33L
+            : 66L;
+        if (now - _lastRenderTick < minIntervalMs) return;
+        _lastRenderTick = now;
+
         double dt = Math.Clamp((now - _lastTick) / 1000.0, 0.0, 0.1);
         _lastTick = now;
 
@@ -270,15 +309,15 @@ public sealed class DotMatrixConnectDial : FrameworkElement
                     }
                 }
 
-                dc.DrawEllipse(new SolidColorBrush(c), null, new MediaPoint(x, y), dotRadius, dotRadius);
+                dc.DrawEllipse(GetFrozenBrush(c), null, new MediaPoint(x, y), dotRadius, dotRadius);
             }
         }
 
         // Inner tactile core circle
         double coreR = maxR * 0.40;
         dc.DrawEllipse(
-            new SolidColorBrush(cardBg),
-            new MediaPen(new SolidColorBrush(ringAccent), 1.8),
+            GetFrozenBrush(cardBg),
+            GetFrozenPen(ringAccent, 1.8),
             new MediaPoint(cx, cy),
             coreR,
             coreR);
@@ -291,11 +330,7 @@ public sealed class DotMatrixConnectDial : FrameworkElement
             ConnectionPhase.Disconnecting => amber,
             _ => textPrimary,
         };
-        var iconPen = new MediaPen(new SolidColorBrush(iconTint), 2.8)
-        {
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round,
-        };
+        var iconPen = GetFrozenPen(iconTint, 2.8, roundedCap: true);
         double pR = 13.0 * scale;
         double pY = cy - 7.0;
         // Open arc from -52 deg to +232 deg (top gap for vertical stem)
@@ -307,6 +342,7 @@ public sealed class DotMatrixConnectDial : FrameworkElement
             gCtx.BeginFigure(startPt, false, false);
             gCtx.ArcTo(endPt, new System.Windows.Size(pR, pR), 0, isLargeArc: true, SweepDirection.Clockwise, true, false);
         }
+        arcGeo.Freeze();
         dc.DrawGeometry(null, iconPen, arcGeo);
         dc.DrawLine(iconPen, new MediaPoint(cx, pY - pR - 2.0), new MediaPoint(cx, pY - 2.0));
 
@@ -319,20 +355,59 @@ public sealed class DotMatrixConnectDial : FrameworkElement
             ConnectionPhase.Error => "!",
             _ => "GO",
         };
-        var typeface = new Typeface(
-            new System.Windows.Media.FontFamily(new Uri("pack://application:,,,/Fonts/#DotGothic16"), "DotGothic16"),
-            FontStyles.Normal,
-            FontWeights.Normal,
-            FontStretches.Normal);
-        var ft = new FormattedText(
-            tagText,
-            System.Globalization.CultureInfo.InvariantCulture,
-            System.Windows.FlowDirection.LeftToRight,
-            typeface,
-            14,
-            new SolidColorBrush(textSecondary),
-            VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        dc.DrawText(ft, new MediaPoint(cx - ft.Width / 2.0, cy + 12.0));
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        if (_cachedTagFormatted == null ||
+            _cachedTagText != tagText ||
+            _cachedTagDark != dark ||
+            Math.Abs(_cachedTagDpi - dpi) > 0.01)
+        {
+            _cachedTagText = tagText;
+            _cachedTagDark = dark;
+            _cachedTagDpi = dpi;
+            _cachedTagFormatted = new FormattedText(
+                tagText,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Windows.FlowDirection.LeftToRight,
+                TagTypeface,
+                14,
+                GetFrozenBrush(textSecondary),
+                dpi);
+        }
+        dc.DrawText(_cachedTagFormatted, new MediaPoint(cx - _cachedTagFormatted.Width / 2.0, cy + 12.0));
+    }
+
+    private static SolidColorBrush GetFrozenBrush(MediaColor c)
+    {
+        // Quantize alpha slightly so animated brushes reuse a small bounded pool
+        byte qa = c.A == 255 ? (byte)255 : (byte)((c.A / 8) * 8);
+        uint key = ((uint)qa << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+        if (!FrozenBrushCache.TryGetValue(key, out var b))
+        {
+            if (FrozenBrushCache.Count > 256) FrozenBrushCache.Clear();
+            b = new SolidColorBrush(MediaColor.FromArgb(qa, c.R, c.G, c.B));
+            b.Freeze();
+            FrozenBrushCache[key] = b;
+        }
+        return b;
+    }
+
+    private static MediaPen GetFrozenPen(MediaColor c, double thickness, bool roundedCap = false)
+    {
+        uint colorKey = ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+        int wKey = (int)Math.Round(thickness * 10) * (roundedCap ? -1 : 1);
+        var key = (colorKey, wKey);
+        if (!FrozenPenCache.TryGetValue(key, out var p))
+        {
+            p = new MediaPen(GetFrozenBrush(c), thickness);
+            if (roundedCap)
+            {
+                p.StartLineCap = PenLineCap.Round;
+                p.EndLineCap = PenLineCap.Round;
+            }
+            p.Freeze();
+            FrozenPenCache[key] = p;
+        }
+        return p;
     }
 
     private static double SweepIntensity(double dotAngleDeg, double radarAngleDeg, double tailSpanDeg)

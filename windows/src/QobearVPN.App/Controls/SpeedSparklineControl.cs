@@ -9,6 +9,35 @@ namespace QobearVPN.App.Controls;
 
 public sealed class SpeedSparklineControl : FrameworkElement
 {
+    private static readonly LinearGradientBrush DarkFillBrush = CreateFillBrush(MediaColor.FromRgb(0x22, 0xC5, 0x5E));
+    private static readonly LinearGradientBrush LightFillBrush = CreateFillBrush(MediaColor.FromRgb(0x16, 0xA3, 0x4A));
+    private static readonly MediaPen DarkStrokePen = CreateStrokePen(MediaColor.FromRgb(0x22, 0xC5, 0x5E));
+    private static readonly MediaPen LightStrokePen = CreateStrokePen(MediaColor.FromRgb(0x16, 0xA3, 0x4A));
+
+    private static LinearGradientBrush CreateFillBrush(MediaColor green)
+    {
+        var b = new LinearGradientBrush(
+            MediaColor.FromArgb(64, green.R, green.G, green.B),
+            MediaColor.FromArgb(0, green.R, green.G, green.B),
+            90.0);
+        b.Freeze();
+        return b;
+    }
+
+    private static MediaPen CreateStrokePen(MediaColor green)
+    {
+        var sb = new SolidColorBrush(green);
+        sb.Freeze();
+        var p = new MediaPen(sb, 2.0)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round,
+            LineJoin = PenLineJoin.Round,
+        };
+        p.Freeze();
+        return p;
+    }
+
     public SpeedSparklineControl()
     {
         FlowDirection = System.Windows.FlowDirection.LeftToRight;
@@ -79,18 +108,10 @@ public sealed class SpeedSparklineControl : FrameworkElement
             }
             fCtx.LineTo(new MediaPoint(w, h), true, false);
         }
+        lineGeo.Freeze();
+        fillGeo.Freeze();
 
-        var fillBrush = new LinearGradientBrush(
-            MediaColor.FromArgb(64, green.R, green.G, green.B),
-            MediaColor.FromArgb(0, green.R, green.G, green.B),
-            90.0);
-        dc.DrawGeometry(fillBrush, null, fillGeo);
-
-        var strokePen = new MediaPen(new SolidColorBrush(green), 2.0)
-        {
-            StartLineCap = PenLineCap.Round,
-            EndLineCap = PenLineCap.Round,
-        };
-        dc.DrawGeometry(null, strokePen, lineGeo);
+        dc.DrawGeometry(IsDarkTheme ? DarkFillBrush : LightFillBrush, null, fillGeo);
+        dc.DrawGeometry(null, IsDarkTheme ? DarkStrokePen : LightStrokePen, lineGeo);
     }
 }

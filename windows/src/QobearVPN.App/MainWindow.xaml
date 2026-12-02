@@ -6,6 +6,8 @@
         Width="1060" Height="720"
         MinWidth="560" MinHeight="480"
         WindowStartupLocation="CenterScreen"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
         AllowDrop="True"
         Background="{DynamicResource BgCanvasBrush}"
         Foreground="{DynamicResource TextPrimaryBrush}">
